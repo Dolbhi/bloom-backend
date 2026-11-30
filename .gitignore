@@ -5,3 +5,5 @@ __pycache__/
 staticfiles/
 media/
 node_modules/
+supabase/.temp/
+supabase/.branches/
