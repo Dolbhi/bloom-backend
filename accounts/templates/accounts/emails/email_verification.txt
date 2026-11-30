@@ -1,0 +1,9 @@
+Hi {{ user.full_name|default:user.email }},
+
+Thanks for signing up for Bloom. Confirm your email address by opening the link below:
+
+{{ verification_url }}
+
+If you did not create a Bloom account, you can safely ignore this email.
+
+The Bloom team
