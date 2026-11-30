@@ -13,6 +13,9 @@ class SignupLoginTests(APITestCase):
     def signup(self, email="bevan@example.com", password=PASSWORD):
         return self.client.post("/api/v1/auth/signup", {"email": email, "password": password, "display_name": "Bevan"})
 
+    def login(self, email="bevan@example.com", password=PASSWORD):
+        return self.client.post("/api/v1/auth/login", {"email": email, "password": password})
+
     def test_signup_returns_user_and_tokens(self):
         res = self.signup()
         self.assertEqual(res.status_code, 201, res.data)
@@ -52,23 +55,81 @@ class SignupLoginTests(APITestCase):
         self.signup("  Bevan@Example.com  ")
         self.assertTrue(User.objects.filter(email="bevan@example.com").exists())
 
+    def test_login_returns_user_and_tokens(self):
+        self.signup()
+        res = self.login()
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["user"]["email"], "bevan@example.com")
+        self.assertIn("access", res.data)
+        self.assertIn("refresh", res.data)
+
+    def test_login_updates_last_login(self):
+        from users.models import User
+
+        self.signup()
+        User.objects.filter(email="bevan@example.com").update(last_login=None)
+        self.login()
+        self.assertIsNotNone(User.objects.get(email="bevan@example.com").last_login)
+
     def test_wrong_password_is_401(self):
         self.signup()
-        res = self.client.post("/api/v1/auth/login", {"email": "bevan@example.com", "password": "nope-nope-nope"})
+        res = self.login(password="nope-nope-nope")
         self.assertEqual(res.status_code, 401)
+
+    def test_inactive_user_cannot_login(self):
+        from users.models import User
+
+        self.signup()
+        User.objects.filter(email="bevan@example.com").update(is_active=False)
+        res = self.login()
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn("access", res.data)
 
     def test_trailing_slash_also_works(self):
         self.assertEqual(self.client.post("/api/v1/auth/signup/", {
             "email": "slash@example.com", "password": PASSWORD}).status_code, 201)
 
-    def test_refresh_and_logout(self):
+    def test_refresh_rotates_and_blacklists_old_token(self):
         tokens = self.signup().data
         res = self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn("access", res.data)
+        self.assertIn("refresh", res.data)
+        self.assertNotEqual(res.data["refresh"], tokens["refresh"])
+        # Rotation blacklists the token that was just used.
+        self.assertEqual(
+            self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]}).status_code, 401)
+        # The rotated token still works.
+        self.assertEqual(
+            self.client.post("/api/v1/auth/refresh", {"refresh": res.data["refresh"]}).status_code, 200)
+
+    def test_invalid_refresh_is_401(self):
+        self.assertEqual(
+            self.client.post("/api/v1/auth/refresh", {"refresh": "not-a-token"}).status_code, 401)
+
+    def test_logout_requires_auth(self):
+        tokens = self.signup().data
+        self.client.credentials()
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": tokens["refresh"]}).status_code, 401)
+
+    def test_logout_blacklists_refresh(self):
+        tokens = self.signup().data
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-        self.assertEqual(self.client.post("/api/v1/auth/logout", {"refresh": tokens["refresh"]}).status_code, 204)
-        res = self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]})
-        self.assertEqual(res.status_code, 401)   # blacklisted
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": tokens["refresh"]}).status_code, 204)
+        self.assertEqual(
+            self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]}).status_code, 401)
+
+    def test_logout_rejects_another_users_refresh(self):
+        mine = self.signup().data
+        theirs = self.signup("other@example.com").data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {mine['access']}")
+        res = self.client.post("/api/v1/auth/logout", {"refresh": theirs["refresh"]})
+        self.assertEqual(res.status_code, 400)
+        # Their token must not be blacklisted by my request.
+        self.assertEqual(
+            self.client.post("/api/v1/auth/refresh", {"refresh": theirs["refresh"]}).status_code, 200)
 
 
 class MeTests(APITestCase):
