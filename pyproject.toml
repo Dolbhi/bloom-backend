@@ -1,0 +1,11 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+exclude = ["accounts/migrations/*.py"]
+
+[tool.ruff.lint]
+# Django/DRF class attributes are intentionally mutable class-level lists.
+ignore = ["RUF012"]
+
+[tool.ruff.format]
+quote-style = "double"

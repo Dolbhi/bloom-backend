@@ -7,10 +7,10 @@
 - Database: Postgres SQL hosted on Supabase
 
 ## Commands
-- Install: `npm ci` in each package
-- Test: `npm test` (backend), `npm run test:mobile`
-- Lint/typecheck: `npm run lint && npm run typecheck`
-- DB migrate (dev only): `npx prisma migrate dev`
+- Install: `pip install -r requirements-dev.txt`
+- Test: `python manage.py test`
+- Lint/typecheck: `ruff check . && ruff format --check . && python manage.py check`
+- DB migrate (dev only): `python manage.py migrate`
 
 ## Rules
 - Work on a branch named `trello/<shortlink>-<slug>`. Never push to main.
