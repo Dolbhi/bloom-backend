@@ -6,14 +6,14 @@ from django.contrib.gis.geos import Polygon
 from django.contrib.gis.measure import D
 from django.core import signing
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,7 +21,8 @@ from rest_framework.views import APIView
 from core import bloom, params
 from core.choices import ModerationStatus, PlantStatus
 from core.exceptions import Conflict
-from core.storage import LocalStorage, get_storage, new_photo_key, photo_url
+from core.images import VARIANT_ORIGINAL, VARIANT_SIZES, resize_photo, variant_key
+from core.storage import LocalStorage, get_storage, key_belongs_to, new_photo_key, photo_url
 
 from .models import Submission
 from .serializers import (
@@ -92,6 +93,54 @@ def local_upload(request, token):
         os.unlink(tmp)
         return HttpResponseBadRequest("File empty or over the size limit.")
     return HttpResponse(status=200)
+
+
+class PhotoView(APIView):
+    """Serve a photo at the size the app needs, generating and caching the resized copy once."""
+
+    permission_classes = [AllowAny]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "size", OpenApiTypes.STR, enum=[*VARIANT_SIZES, VARIANT_ORIGINAL], default="normal",
+                description="thumbnail = list/grid, normal = full-screen on a phone, original = untouched upload",
+            )
+        ],
+        responses={302: OpenApiTypes.URI},
+        tags=["photos"],
+    )
+    def get(self, request, key):
+        size = request.query_params.get("size", "normal")
+        if size not in (*VARIANT_SIZES, VARIANT_ORIGINAL):
+            raise ValidationError({"size": [f"Must be one of: {', '.join((*VARIANT_SIZES, VARIANT_ORIGINAL))}."]})
+        if ".." in key or key.startswith("/"):
+            raise Http404
+
+        storage = get_storage()
+        submissions = list(Submission.objects.filter(photo_key=key))
+        if submissions:
+            if not any(s.visible_to(request.user) for s in submissions):
+                raise Http404
+        elif not (request.user.is_authenticated and key_belongs_to(key, request.user.id)):
+            # Uploaded but not submitted yet: only the user it was issued to can preview it
+            raise Http404
+        if not storage.exists(key):
+            raise Http404
+
+        target = key
+        if size != VARIANT_ORIGINAL:
+            target = variant_key(key, size)
+            if not storage.exists(target):
+                try:
+                    resized = resize_photo(storage.read(key), settings.PHOTO_SIZES[size])
+                except Exception:
+                    # Unsupported format (e.g. HEIC without pillow-heif): serve the original instead
+                    target = key
+                else:
+                    storage.save(target, resized, "image/jpeg")
+
+        return HttpResponseRedirect(storage.url(target, request))
 
 
 # --- Submissions (F6, F11) --------------------------------------------------
@@ -205,7 +254,7 @@ class MapPinsView(APIView):
                 "bloom_start": s.bloom_start,
                 "bloom_end": s.bloom_end,
                 "bloom_status": bloom.dates_status(s.bloom_start, s.bloom_end, today, soon)[0],
-                "thumbnail_url": photo_url(s.photo_key, request),
+                "thumbnail_url": photo_url(s.photo_key, request, size="thumbnail"),
             }
             for s in rows
         ]

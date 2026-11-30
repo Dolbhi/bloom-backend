@@ -67,6 +67,14 @@ class LocalStorage:
     def size(self, key):
         return self.path_for(key).stat().st_size
 
+    def read(self, key):
+        return self.path_for(key).read_bytes()
+
+    def save(self, key, data, content_type=None):
+        path = self.path_for(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
     def url(self, key, request=None):
         # Django may already have turned "media/" into "/media/"; a doubled "//" would read as a host name
         return _absolute(request, f"/{settings.MEDIA_URL.lstrip('/')}{key}")
@@ -112,6 +120,12 @@ class S3Storage:
         head = self._head(key)
         return head["ContentLength"] if head else 0
 
+    def read(self, key):
+        return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+
+    def save(self, key, data, content_type="image/jpeg"):
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=content_type)
+
     def url(self, key, request=None):
         if settings.PHOTO_PUBLIC_BASE_URL:
             return f"{settings.PHOTO_PUBLIC_BASE_URL}/{key}"
@@ -127,8 +141,15 @@ def get_storage():
     return LocalStorage()
 
 
-def photo_url(key, request=None):
-    """Turns a stored photo_key into a URL the app can load. None if there is no photo."""
+def photo_url(key, request=None, size=None):
+    """Turns a stored photo_key into a URL the app can load. None if there is no photo.
+
+    size=None returns the stored original. size="thumbnail" or "normal" returns the
+    /api/v1/photos/<key>?size=... endpoint, which generates and caches the resized version.
+    """
     if not key:
         return None
+    if size:
+        path = reverse("photo-variant", args=[key])
+        return _absolute(request, f"{path}?size={size}")
     return get_storage().url(key, request)
