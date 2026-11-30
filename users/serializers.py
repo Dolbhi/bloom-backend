@@ -1,5 +1,6 @@
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -39,7 +40,12 @@ class SignupSerializer(serializers.Serializer):
         return attrs
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+        try:
+            return User.objects.create_user(**validated_data)
+        except IntegrityError:
+            # Two signups for the same email can pass validate_email at the same time;
+            # the lower(email) unique constraint catches it, so return the same 409.
+            raise Conflict("An account with this email already exists.")
 
 
 class LoginSerializer(serializers.Serializer):

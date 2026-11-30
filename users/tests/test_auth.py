@@ -33,6 +33,22 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("password", res.data)
 
+    def test_password_is_hashed_not_stored_raw(self):
+        from users.models import User
+
+        self.signup()
+        user = User.objects.get(email="bevan@example.com")
+        self.assertNotEqual(user.password, PASSWORD)
+        self.assertNotIn(PASSWORD, user.password)
+        self.assertTrue(user.password.startswith(("pbkdf2_", "argon2", "bcrypt")))
+        self.assertTrue(user.check_password(PASSWORD))
+
+    def test_email_is_normalized_when_stored(self):
+        from users.models import User
+
+        self.signup("  Bevan@Example.com  ")
+        self.assertTrue(User.objects.filter(email="bevan@example.com").exists())
+
     def test_wrong_password_is_401(self):
         self.signup()
         res = self.client.post("/api/v1/auth/login", {"email": "bevan@example.com", "password": "nope-nope-nope"})
