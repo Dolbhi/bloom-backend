@@ -23,8 +23,11 @@ class SignupLoginTests(APITestCase):
         self.assertIn("refresh", res.data)
 
     def test_email_is_case_insensitive(self):
+        from users.models import User
+
         self.signup("Bevan@Example.com")
         self.assertEqual(self.signup("bevan@example.com").status_code, 409)
+        User.objects.filter(email="bevan@example.com").update(is_email_verified=True)
         res = self.client.post("/api/v1/auth/login", {"email": "BEVAN@example.com", "password": PASSWORD})
         self.assertEqual(res.status_code, 200)
 

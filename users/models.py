@@ -47,6 +47,7 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=50, blank=True)
     reputation = models.IntegerField(default=0)   # no lower limit: rejections can push it negative
     role = models.CharField(max_length=10, choices=Role.choices, default=Role.USER)
+    is_email_verified = models.BooleanField(default=False)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

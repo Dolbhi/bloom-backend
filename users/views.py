@@ -1,9 +1,10 @@
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
-from rest_framework.exceptions import AuthenticationFailed, ValidationError
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -16,16 +17,22 @@ from core.serializers import paginate_nested
 from submissions.models import Submission
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
 
+from .emails import send_password_reset_email, send_verification_email
 from .models import User
 from .serializers import (
     AuthResponseSerializer,
     LoginSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     PublicUserSerializer,
     RefreshSerializer,
+    ResendVerificationSerializer,
     SignupSerializer,
     UserSerializer,
+    VerifyEmailSerializer,
     auth_payload,
 )
+from .tokens import blacklist_user_tokens
 
 
 class SignupView(APIView):
@@ -39,7 +46,10 @@ class SignupView(APIView):
         serializer = SignupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        # Update last_login *before* minting the token: Django's token hash includes
+        # last_login, so changing it afterwards would invalidate the emailed link.
         update_last_login(None, user)
+        send_verification_email(user)
         return Response(auth_payload(user), status=status.HTTP_201_CREATED)
 
 
@@ -61,6 +71,8 @@ class LoginView(APIView):
         if user is None:
             # Same message for wrong email and wrong password, so nobody can probe which emails exist
             raise AuthenticationFailed("Email or password is incorrect.")
+        if settings.BLOOM["REQUIRE_EMAIL_VERIFICATION"] and not user.is_email_verified:
+            raise PermissionDenied("Please verify your email address before logging in.")
         update_last_login(None, user)
         return Response(auth_payload(user))
 
@@ -82,6 +94,74 @@ class LogoutView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class VerifyEmailView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=VerifyEmailSerializer, responses={200: UserSerializer}, tags=["auth"])
+    def post(self, request):
+        serializer = VerifyEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data["user"]
+        user.is_email_verified = True
+        user.save(update_fields=["is_email_verified"])
+        return Response({"message": "Email verified successfully.", "user": UserSerializer(user).data})
+
+
+class ResendVerificationView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=ResendVerificationSerializer, responses={200: None}, tags=["auth"])
+    def post(self, request):
+        serializer = ResendVerificationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = User.objects.filter(email__iexact=serializer.validated_data["email"]).first()
+        if user is not None and user.is_active and not user.is_email_verified:
+            send_verification_email(user)
+        # Same response either way so the endpoint can't be used to probe which emails exist.
+        return Response({"message": "If an unverified account exists for this address, a verification email has been sent."})
+
+
+class PasswordResetRequestView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=PasswordResetRequestSerializer, responses={200: None}, tags=["auth"])
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = User.objects.filter(email__iexact=serializer.validated_data["email"]).first()
+        if user is not None and user.is_active:
+            send_password_reset_email(user)
+        # Same response either way so the endpoint can't be used to probe which emails exist.
+        return Response({"message": "If an account exists for this address, a password reset email has been sent."})
+
+
+class PasswordResetConfirmView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    @extend_schema(request=PasswordResetConfirmSerializer, responses={200: None}, tags=["auth"])
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.validated_data["user"]
+        user.set_password(serializer.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        # A password reset signs the account out everywhere else.
+        blacklist_user_tokens(user)
+        return Response({"message": "Password reset successfully."})
+
+
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -97,7 +177,8 @@ class MeView(APIView):
         responses=inline_serializer("Me", {
             "id": serializers.IntegerField(), "email": serializers.EmailField(),
             "display_name": serializers.CharField(), "reputation": serializers.IntegerField(),
-            "role": serializers.CharField(), "can_moderate": serializers.BooleanField(),
+            "role": serializers.CharField(), "is_email_verified": serializers.BooleanField(),
+            "can_moderate": serializers.BooleanField(),
             "submissions": MySubmissionSerializer(many=True),
         }),
         tags=["users"],

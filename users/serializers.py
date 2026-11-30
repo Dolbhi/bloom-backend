@@ -7,6 +7,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from core.exceptions import Conflict
 
 from .models import User
+from .tokens import email_verification_token, password_reset_token
+from .utils import decode_uid
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -16,8 +18,8 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "display_name", "reputation", "role", "can_moderate"]
-        read_only_fields = ["id", "email", "reputation", "role"]
+        fields = ["id", "email", "display_name", "reputation", "role", "is_email_verified", "can_moderate"]
+        read_only_fields = ["id", "email", "reputation", "role", "is_email_verified"]
 
 
 class SignupSerializer(serializers.Serializer):
@@ -66,6 +68,64 @@ class AuthResponseSerializer(serializers.Serializer):
 def auth_payload(user):
     refresh = RefreshToken.for_user(user)
     return {"user": UserSerializer(user).data, "access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+class UidTokenSerializer(serializers.Serializer):
+    """Shared validation for flows driven by an emailed uid/token pair."""
+
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+    def validate(self, attrs):
+        uid = decode_uid(attrs["uid"])
+        if uid is None:
+            raise serializers.ValidationError({"uid": "Invalid user identifier."})
+        try:
+            user = User.objects.get(pk=uid)
+        except (User.DoesNotExist, TypeError, ValueError):
+            raise serializers.ValidationError({"uid": "Invalid user identifier."})
+        attrs["user"] = user
+        return attrs
+
+
+class VerifyEmailSerializer(UidTokenSerializer):
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        user = attrs["user"]
+        if user.is_email_verified:
+            raise serializers.ValidationError({"token": "This email address has already been verified."})
+        if not email_verification_token.check_token(user, attrs["token"]):
+            raise serializers.ValidationError({"token": "This verification link is invalid or has expired."})
+        return attrs
+
+
+class ResendVerificationSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return User.objects.normalize_email(value)
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        return User.objects.normalize_email(value)
+
+
+class PasswordResetConfirmSerializer(UidTokenSerializer):
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        user = attrs["user"]
+        if not password_reset_token.check_token(user, attrs["token"]):
+            raise serializers.ValidationError({"token": "This password reset link is invalid or has expired."})
+        try:
+            password_validation.validate_password(attrs["new_password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"new_password": list(exc.messages)})
+        return attrs
 
 
 class PublicUserSerializer(serializers.ModelSerializer):
