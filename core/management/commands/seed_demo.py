@@ -81,13 +81,16 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             mod, _ = User.objects.get_or_create(
-                email="demo-moderator@bloom.local", defaults={"display_name": "Demo Moderator", "role": "moderator"}
+                email="demo-moderator@bloom.local",
+                defaults={"display_name": "Demo Moderator", "role": "moderator", "is_email_verified": True},
             )
             user, _ = User.objects.get_or_create(
-                email="demo-user@bloom.local", defaults={"display_name": "Demo Contributor"}
+                email="demo-user@bloom.local",
+                defaults={"display_name": "Demo Contributor", "is_email_verified": True},
             )
             for account in (mod, user):
                 account.set_password(opts["password"])
+                account.is_email_verified = True
                 account.save()
 
             if Submission.objects.filter(user=user).exists():
