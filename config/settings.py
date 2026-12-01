@@ -21,6 +21,13 @@ def env_int(name, default):
     return int(os.environ.get(name, default))
 
 
+def env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 # --- Core -------------------------------------------------------------------
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]          # crash early if missing
@@ -143,6 +150,30 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+# Verification/reset links stay valid for 24 hours by default.
+PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 60 * 60 * 24)
+
+# --- Email ------------------------------------------------------------------
+# Local dev defaults to printing emails to the console. Set EMAIL_BACKEND=smtp
+# (plus the EMAIL_* variables) in production to send real mail.
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = env_int("EMAIL_PORT", 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Bloom <no-reply@bloom.app>")
+
+# Base URL used to build links inside transactional emails. The mobile app (or
+# a future web client) can be configured independently from the API host.
+BLOOM_FRONTEND_URL = os.environ.get("BLOOM_FRONTEND_URL", "http://localhost:8081")
+EMAIL_VERIFICATION_PATH = os.environ.get("EMAIL_VERIFICATION_PATH", "/verify-email")
+PASSWORD_RESET_PATH = os.environ.get("PASSWORD_RESET_PATH", "/reset-password")
+
 # --- Locale -----------------------------------------------------------------
 
 LANGUAGE_CODE = "en-au"
@@ -233,6 +264,8 @@ BLOOM = {
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
+    # Require a confirmed email address before login. Set to False to let unverified users in.
+    "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }
 
 # --- Photo storage ----------------------------------------------------------
@@ -242,6 +275,8 @@ BLOOM = {
 
 PHOTO_STORAGE = os.environ.get("PHOTO_STORAGE", "local")
 PHOTO_MAX_BYTES = env_int("PHOTO_MAX_BYTES", 10 * 1024 * 1024)
+PHOTO_MAX_DIMENSION = env_int("PHOTO_MAX_DIMENSION", 6000)      # longest side, in pixels
+PHOTO_MAX_PIXELS = env_int("PHOTO_MAX_PIXELS", 24_000_000)      # width * height
 PHOTO_UPLOAD_EXPIRES = env_int("PHOTO_UPLOAD_EXPIRES", 300)
 PHOTO_ALLOWED_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/heic": "heic"}
 # Longest edge in pixels for each size served to the app. Thumbnails are for scrolling lists;

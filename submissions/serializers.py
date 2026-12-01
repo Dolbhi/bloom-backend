@@ -5,10 +5,11 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from core.choices import ModerationStatus, PlantStatus
+from core.images import ImageValidationError, validate_and_scrub
 from core.params import point
 from core.permissions import is_moderator
 from core.serializers import ContributorSerializer, PlantMiniSerializer, PlantMiniStatusSerializer, ReviewMiniSerializer
-from core.storage import get_storage, key_belongs_to, photo_url
+from core.storage import content_type_for_key, get_storage, key_belongs_to, photo_url
 from moderation.models import Review
 from plants.models import Plant
 
@@ -152,6 +153,13 @@ class SubmissionWriteSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"photo_key": ["Photo not found in storage. Upload it first."]})
             if storage.size(key) > settings.PHOTO_MAX_BYTES:
                 raise serializers.ValidationError({"photo_key": ["Photo is larger than the size limit."]})
+            try:
+                cleaned = validate_and_scrub(storage.read(key), key)
+            except ImageValidationError as exc:
+                raise serializers.ValidationError({"photo_key": [str(exc)]}) from exc
+            if len(cleaned) > settings.PHOTO_MAX_BYTES:
+                raise serializers.ValidationError({"photo_key": ["Photo is larger than the size limit."]})
+            storage.write(key, cleaned, content_type=content_type_for_key(key))
         return attrs
 
     def _plant_for(self, attrs, user):

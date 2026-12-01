@@ -1,8 +1,19 @@
 from datetime import date
+from io import BytesIO
 
+from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
-from core.tests.factories import TempMediaMixin, make_moderator, make_plant, make_submission, make_user
+from core.storage import get_storage
+from core.tests.factories import (
+    TempMediaMixin,
+    make_image_bytes,
+    make_moderator,
+    make_plant,
+    make_submission,
+    make_user,
+)
 from plants.models import Plant
 from submissions.models import Submission
 
@@ -64,6 +75,55 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
         self.assertEqual(res.data["plant"]["status"], "pending")
         plant = Plant.objects.get(pk=res.data["plant"]["id"])
         self.assertEqual(plant.created_by, self.user)
+
+    def test_rejects_non_image_photo(self):
+        key = self.put_photo(f"submissions/{self.user.id}/2026/11/bad.jpg", b"not an image")
+        res = self.client.post("/api/v1/submissions", self.body(photo_key=key))
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("photo_key", res.data)
+
+    def test_rejects_photo_whose_format_does_not_match_key(self):
+        key = self.put_photo(
+            f"submissions/{self.user.id}/2026/11/mismatch.jpg", make_image_bytes(fmt="PNG")
+        )
+        res = self.client.post("/api/v1/submissions", self.body(photo_key=key))
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("photo_key", res.data)
+
+    @override_settings(PHOTO_MAX_DIMENSION=64)
+    def test_rejects_photo_with_oversized_dimensions(self):
+        key = self.put_photo(
+            f"submissions/{self.user.id}/2026/11/wide.jpg", make_image_bytes(size=(65, 10))
+        )
+        res = self.client.post("/api/v1/submissions", self.body(photo_key=key))
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("photo_key", res.data)
+
+    @override_settings(PHOTO_MAX_PIXELS=100)
+    def test_rejects_photo_with_too_many_pixels(self):
+        key = self.put_photo(
+            f"submissions/{self.user.id}/2026/11/dense.jpg", make_image_bytes(size=(11, 10))
+        )
+        res = self.client.post("/api/v1/submissions", self.body(photo_key=key))
+        self.assertEqual(res.status_code, 400, res.data)
+        self.assertIn("photo_key", res.data)
+
+    def test_strips_exif_and_applies_orientation_on_submit(self):
+        exif = Image.Exif()
+        exif[0x010F] = "SecretCam"
+        exif[0x0112] = 6
+        key = self.put_photo(
+            f"submissions/{self.user.id}/2026/11/portrait.jpg",
+            make_image_bytes(size=(8, 4), exif=exif),
+        )
+
+        res = self.client.post("/api/v1/submissions", self.body(photo_key=key))
+        self.assertEqual(res.status_code, 201, res.data)
+
+        with Image.open(BytesIO(get_storage().read(key))) as stored:
+            self.assertEqual(stored.size, (4, 8))
+            self.assertNotIn(0x010F, stored.getexif())
+            self.assertNotIn(0x0112, stored.getexif())
 
     def test_validation_errors(self):
         cases = [
