@@ -94,9 +94,6 @@ class LocalStorage:
                 os.unlink(tmp)
             raise
 
-    def save(self, key, data, content_type="image/jpeg"):
-        self.write(key, data, content_type)
-
     def url(self, key, request=None):
         # Django may already have turned "media/" into "/media/"; a doubled "//" would read as a host name
         return _absolute(request, f"/{settings.MEDIA_URL.lstrip('/')}{key}")
