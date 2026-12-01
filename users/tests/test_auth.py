@@ -10,8 +10,13 @@ class SignupLoginTests(APITestCase):
     def setUp(self):
         cache.clear()   # reset the auth throttle between tests
 
-    def signup(self, email="bevan@example.com", password=PASSWORD):
-        return self.client.post("/api/v1/auth/signup", {"email": email, "password": password, "display_name": "Bevan"})
+    def signup(self, email="bevan@example.com", password=PASSWORD, verified=False):
+        res = self.client.post("/api/v1/auth/signup", {"email": email, "password": password, "display_name": "Bevan"})
+        if verified and res.status_code == 201:
+            from users.models import User
+
+            User.objects.filter(email="bevan@example.com").update(is_email_verified=True)
+        return res
 
     def login(self, email="bevan@example.com", password=PASSWORD):
         return self.client.post("/api/v1/auth/login", {"email": email, "password": password})
@@ -26,8 +31,11 @@ class SignupLoginTests(APITestCase):
         self.assertIn("refresh", res.data)
 
     def test_email_is_case_insensitive(self):
+        from users.models import User
+
         self.signup("Bevan@Example.com")
         self.assertEqual(self.signup("bevan@example.com").status_code, 409)
+        User.objects.filter(email="bevan@example.com").update(is_email_verified=True)
         res = self.client.post("/api/v1/auth/login", {"email": "BEVAN@example.com", "password": PASSWORD})
         self.assertEqual(res.status_code, 200)
 
@@ -53,7 +61,7 @@ class SignupLoginTests(APITestCase):
         self.assertTrue(User.objects.filter(email="bevan@example.com").exists())
 
     def test_login_returns_user_and_tokens(self):
-        self.signup()
+        self.signup(verified=True)
         res = self.login()
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data["user"]["email"], "bevan@example.com")
@@ -63,9 +71,10 @@ class SignupLoginTests(APITestCase):
     def test_login_updates_last_login(self):
         from users.models import User
 
-        self.signup()
+        self.signup(verified=True)
         User.objects.filter(email="bevan@example.com").update(last_login=None)
-        self.login()
+        res = self.login()
+        self.assertEqual(res.status_code, 200, res.data)
         self.assertIsNotNone(User.objects.get(email="bevan@example.com").last_login)
 
     def test_wrong_password_is_401(self):

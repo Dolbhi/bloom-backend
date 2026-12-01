@@ -2,6 +2,7 @@
 import shutil
 import tempfile
 from datetime import timedelta
+from io import BytesIO
 from itertools import count
 
 from django.contrib.auth import get_user_model
@@ -16,6 +17,35 @@ from submissions.models import Submission
 
 _n = count(1)
 MELBOURNE = (-37.8136, 144.9631)
+
+
+def make_image_bytes(fmt="JPEG", size=(32, 32), color=(90, 140, 70), exif=None, text=None):
+    """Build a real image so upload validation accepts it."""
+    from PIL import Image, PngImagePlugin
+
+    if fmt == "HEIF":
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+
+    image = Image.new("RGB", size, color)
+    out = BytesIO()
+    options = {}
+    if exif is not None:
+        options["exif"] = exif
+    if text is not None:
+        pnginfo = PngImagePlugin.PngInfo()
+        for name, value in text.items():
+            pnginfo.add_text(name, value)
+        options["pnginfo"] = pnginfo
+    image.save(out, format=fmt, **options)
+    return out.getvalue()
+
+
+def image_bytes_for_key(key):
+    ext = key.rsplit(".", 1)[-1].lower()
+    fmt = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "heic": "HEIF", "heif": "HEIF"}.get(ext, "JPEG")
+    return make_image_bytes(fmt)
 
 
 def make_user(**extra):
@@ -67,7 +97,9 @@ class TempMediaMixin:
         get_storage.cache_clear()
         shutil.rmtree(cls._media, ignore_errors=True)
 
-    def put_photo(self, key, data=b"\xff\xd8\xff fake jpeg"):
+    def put_photo(self, key, data=None):
+        if data is None:
+            data = image_bytes_for_key(key)
         path = get_storage().path_for(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
