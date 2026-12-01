@@ -1,5 +1,6 @@
 from django.urls import path
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views import (
@@ -12,7 +13,13 @@ from .views import (
     VerifyEmailView,
 )
 
-RefreshView = extend_schema_view(post=extend_schema(tags=["auth"]))(TokenRefreshView)
+
+class RefreshView(TokenRefreshView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+
+RefreshView = extend_schema_view(post=extend_schema(tags=["auth"]))(RefreshView)
 
 urlpatterns = [
     path("signup", SignupView.as_view(), name="auth-signup"),
