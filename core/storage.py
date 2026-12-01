@@ -149,9 +149,6 @@ class S3Storage:
         extra = {"ContentType": content_type} if content_type else {}
         self.client.put_object(Bucket=self.bucket, Key=key, Body=data, **extra)
 
-    def save(self, key, data, content_type="image/jpeg"):
-        self.write(key, data, content_type)
-
     def url(self, key, request=None):
         if settings.PHOTO_PUBLIC_BASE_URL:
             return f"{settings.PHOTO_PUBLIC_BASE_URL}/{key}"

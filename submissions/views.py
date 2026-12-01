@@ -138,7 +138,7 @@ class PhotoView(APIView):
                     # Unsupported format (e.g. HEIC without pillow-heif): serve the original instead
                     target = key
                 else:
-                    storage.save(target, resized, "image/jpeg")
+                    storage.write(target, resized, "image/jpeg")
 
         return HttpResponseRedirect(storage.url(target, request))
 
