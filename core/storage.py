@@ -13,7 +13,9 @@ Two backends, picked with the PHOTO_STORAGE env var:
   pre-signed PUT URLs. Note: a pre-signed PUT can't enforce the file size; the size the app
   declares is checked at presign time, and the real size is checked again by HEAD on submit.
 """
+import os
 import secrets
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -34,6 +36,15 @@ def new_photo_key(user_id, content_type):
 
 def key_belongs_to(key, user_id):
     return key.startswith(f"submissions/{user_id}/") and ".." not in key
+
+
+def content_type_for_key(key):
+    """The content type the key was issued for, or None if the extension is unknown."""
+    ext = key.rsplit(".", 1)[-1].lower()
+    for content_type, allowed_ext in settings.PHOTO_ALLOWED_TYPES.items():
+        if allowed_ext == ext:
+            return content_type
+    return None
 
 
 def _absolute(request, path):
@@ -66,6 +77,22 @@ class LocalStorage:
 
     def size(self, key):
         return self.path_for(key).stat().st_size
+
+    def read(self, key):
+        return self.path_for(key).read_bytes()
+
+    def write(self, key, data, content_type=None):
+        path = self.path_for(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
     def url(self, key, request=None):
         # Django may already have turned "media/" into "/media/"; a doubled "//" would read as a host name
@@ -111,6 +138,13 @@ class S3Storage:
     def size(self, key):
         head = self._head(key)
         return head["ContentLength"] if head else 0
+
+    def read(self, key):
+        return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+
+    def write(self, key, data, content_type=None):
+        extra = {"ContentType": content_type} if content_type else {}
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=data, **extra)
 
     def url(self, key, request=None):
         if settings.PHOTO_PUBLIC_BASE_URL:

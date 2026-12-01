@@ -275,6 +275,8 @@ BLOOM = {
 
 PHOTO_STORAGE = os.environ.get("PHOTO_STORAGE", "local")
 PHOTO_MAX_BYTES = env_int("PHOTO_MAX_BYTES", 10 * 1024 * 1024)
+PHOTO_MAX_DIMENSION = env_int("PHOTO_MAX_DIMENSION", 6000)      # longest side, in pixels
+PHOTO_MAX_PIXELS = env_int("PHOTO_MAX_PIXELS", 24_000_000)      # width * height
 PHOTO_UPLOAD_EXPIRES = env_int("PHOTO_UPLOAD_EXPIRES", 300)
 PHOTO_ALLOWED_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/heic": "heic"}
 
