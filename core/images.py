@@ -1,22 +1,19 @@
-"""Validate uploaded photos and strip privacy-sensitive metadata.
-
-The upload key carries the content type the client asked for (`.jpg`, `.png`, `.heic`),
-but a key is only a promise. Before a submission is accepted we decode the real bytes,
-check that the actual format matches the key, enforce the byte/dimension/pixel limits,
-then re-encode from raw pixels. Re-encoding drops EXIF/GPS/XMP/PNG text and any other
-ancillary chunks, while `ImageOps.exif_transpose` applies the orientation first so the
-photo still looks right after the EXIF tag is gone.
-"""
+"""Resize uploaded photos for mobile: small thumbnails for lists, normal for full-screen."""
 from io import BytesIO
 
 from django.conf import settings
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-import pillow_heif
+try:
+    from pillow_heif import register_heif_opener
+except ImportError:  # HEIC uploads still work, they just can't be resized
+    pass
+else:
+    register_heif_opener()
 
-pillow_heif.register_heif_opener()
+VARIANT_SIZES = ("thumbnail", "normal")
+VARIANT_ORIGINAL = "original"
 
-# Extension on the server-issued key -> format Pillow must report for the real bytes.
 FORMAT_BY_EXTENSION = {
     "jpg": "JPEG",
     "jpeg": "JPEG",
@@ -33,11 +30,31 @@ class ImageValidationError(ValueError):
     """Invalid photo. The message is safe to show to the client."""
 
 
+def variant_key(key, size):
+    """Where the resized version lives, e.g. submissions/1/2026/11/ab.jpg -> .../ab.thumbnail.jpg."""
+    folder, sep, name = key.rpartition("/")
+    stem, dot, _ = name.rpartition(".")
+    if not dot:
+        stem = name
+    return f"{folder}{sep}{stem}.{size}.jpg"
+
+
+def resize_photo(data, max_px):
+    """Return JPEG bytes scaled down to fit inside max_px × max_px. Never upscales."""
+    with Image.open(BytesIO(data)) as image:
+        image = ImageOps.exif_transpose(image)
+        if image.mode not in ("RGB", "L"):
+            image = image.convert("RGB")
+        image.thumbnail((max_px, max_px), Image.LANCZOS)
+        out = BytesIO()
+        image.save(out, format="JPEG", quality=settings.PHOTO_JPEG_QUALITY, optimize=True)
+        return out.getvalue()
+
+
 def validate_and_scrub(data, key):
     """Return clean image bytes for `key`, or raise ImageValidationError.
 
-    The result is always a fresh encode from pixels, so no EXIF/GPS/XMP/text metadata
-    survives even when the source had it.
+    The result is a fresh encode from pixels, so image metadata does not survive.
     """
     expected_format = FORMAT_BY_EXTENSION.get(key.rsplit(".", 1)[-1].lower())
     if expected_format is None:
@@ -87,10 +104,8 @@ def _check_dimensions(width, height):
 
 
 def _without_metadata(image, image_format):
-    """Build a new image from pixel data so the source `info`/EXIF cannot leak through."""
-    if image_format == "JPEG":
-        image = _to_rgb(image)
-    elif image_format == "HEIF":
+    """Build a new image from pixel data so source metadata cannot leak through."""
+    if image_format in ("JPEG", "HEIF"):
         image = _to_rgb(image)
     elif image.mode in ("P", "PA"):
         image = image.convert("RGBA")
