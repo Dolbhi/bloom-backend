@@ -12,7 +12,7 @@ from django.contrib.gis.measure import D
 from django.utils import timezone
 
 from core import bloom
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.params import point
 from submissions.models import Submission
 
@@ -53,7 +53,7 @@ def public(prediction):
 
 
 def _approved(lat=None, lng=None):
-    qs = Submission.objects.filter(status=ModerationStatus.APPROVED)
+    qs = Submission.objects.filter(status=SubmissionStatus.APPROVED)
     if lat is not None:
         qs = qs.filter(location__dwithin=(point(lat, lng), D(km=settings.BLOOM["PREDICTION_RADIUS_KM"])))
     return qs

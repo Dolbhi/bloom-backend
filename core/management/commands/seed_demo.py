@@ -17,7 +17,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from core.choices import Decision, PlantStatus
+from core.choices import Decision, PlantStatus, SubmissionStatus
 from core.params import point
 from core.storage import LocalStorage, get_storage
 from moderation.services import decide_submission
@@ -120,15 +120,17 @@ class Command(BaseCommand):
                     sub = Submission.objects.create(
                         user=user, plant=plant, location=point(lat, lng), bloom_start=start, bloom_end=end,
                         photo_key=make_photo(n, rgb), description=f"Demo sighting of {common}.",
+                        status=SubmissionStatus.PENDING,
                     )
                     decide_submission(sub.pk, mod, Decision.APPROVE)
 
-            # Two pending items for the Review queue: an existing plant and a brand-new name
+            # Legacy pending items for the Review queue: an existing plant and a brand-new name.
             wattle = Plant.objects.get(scientific_name="Acacia pycnantha")
             Submission.objects.create(
                 user=user, plant=wattle, location=point(-37.88, 145.06), bloom_start=date(year, 8, 5),
                 bloom_end=date(year, 9, 25), photo_key=make_photo(n + 1, (230, 190, 30)),
                 description="Big tree by the station car park",
+                status=SubmissionStatus.PENDING,
             )
             new_plant = Plant.objects.create(
                 common_name="Purple tree on Neerim Rd", status=PlantStatus.PENDING, created_by=user
@@ -136,6 +138,7 @@ class Command(BaseCommand):
             Submission.objects.create(
                 user=user, plant=new_plant, location=point(-37.885, 145.065), bloom_start=date(year, 11, 1),
                 bloom_end=date(year, 11, 30), photo_key=make_photo(n + 2, (150, 90, 200)),
+                status=SubmissionStatus.PENDING,
             )
 
         self.stdout.write(self.style.SUCCESS(

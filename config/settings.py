@@ -219,7 +219,10 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "DEFAULT_THROTTLE_RATES": {"auth": os.environ.get("AUTH_THROTTLE_RATE", "20/min")},
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": os.environ.get("AUTH_THROTTLE_RATE", "20/min"),
+        "submission_reports": os.environ.get("SUBMISSION_REPORT_THROTTLE_RATE", "10/hour"),
+    },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 
@@ -260,8 +263,8 @@ BLOOM = {
     # Set MODERATOR_REPUTATION to 0 or below to turn off metric-based review access
     # entirely (only admin-promoted moderators/admins keep it).
     "MODERATOR_REPUTATION": env_int("MODERATOR_REPUTATION", 100),
-    # Reviewers need at least this many submissions, and fewer than
-    # REVIEWER_MAX_DECLINED_PERCENT of them rejected (the percentage is rounded down).
+    # Reviewers need this many decided submissions and fewer than
+    # REVIEWER_MAX_DECLINED_PERCENT rejected or removed (rounded down).
     # Set REVIEWER_MAX_DECLINED_PERCENT to 0 or below to skip the decline-ratio check.
     "REVIEWER_MIN_SUBMISSIONS": env_int("REVIEWER_MIN_SUBMISSIONS", 20),
     "REVIEWER_MAX_DECLINED_PERCENT": env_int("REVIEWER_MAX_DECLINED_PERCENT", 15),

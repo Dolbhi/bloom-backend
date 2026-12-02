@@ -3,7 +3,7 @@ from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.measure import D
 
-from core.choices import ModerationStatus
+from core.choices import SubmissionStatus
 
 from .models import Submission
 
@@ -17,7 +17,7 @@ def possible_duplicates(submission, limit=10):
             bloom_end__gte=submission.bloom_start,
         )
         .exclude(pk=submission.pk)
-        .exclude(status=ModerationStatus.REJECTED)
+        .exclude(status__in=(SubmissionStatus.REJECTED, SubmissionStatus.REMOVED))
         .annotate(distance=Distance("location", submission.location))
         .order_by("distance")[:limit]
     )

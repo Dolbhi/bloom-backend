@@ -10,7 +10,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from core.choices import ModerationStatus
+from core.choices import SubmissionStatus
 
 
 class UserManager(BaseUserManager):
@@ -71,11 +71,15 @@ class User(AbstractUser):
 
     @property
     def submission_count(self):
-        return self.submissions.count()
+        return self.submissions.filter(
+            status__in=(SubmissionStatus.APPROVED, SubmissionStatus.REJECTED, SubmissionStatus.REMOVED)
+        ).count()
 
     @property
     def declined_submission_count(self):
-        return self.submissions.filter(status=ModerationStatus.REJECTED).count()
+        return self.submissions.filter(
+            status__in=(SubmissionStatus.REJECTED, SubmissionStatus.REMOVED)
+        ).count()
 
     @property
     def declined_submission_percent(self):

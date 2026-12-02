@@ -16,19 +16,22 @@ from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from core import bloom, params
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.exceptions import Conflict
 from core.storage import LocalStorage, get_storage, new_photo_key, photo_url
 
-from .models import Submission
+from .models import Submission, SubmissionReport
 from .serializers import (
     PresignRequestSerializer,
     PresignResponseSerializer,
     SubmissionCreatedSerializer,
     SubmissionDetailSerializer,
+    SubmissionReportCreateSerializer,
+    SubmissionReportSerializer,
     SubmissionWriteSerializer,
     with_latest_review,
 )
@@ -107,6 +110,45 @@ class SubmissionCreateView(APIView):
         return Response(SubmissionCreatedSerializer(submission).data, status=status.HTTP_201_CREATED)
 
 
+class SubmissionReportCreateView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "submission_reports"
+
+    @extend_schema(
+        request=SubmissionReportCreateSerializer,
+        responses={200: SubmissionReportSerializer, 201: SubmissionReportSerializer},
+        tags=["submissions"],
+    )
+    def post(self, request, pk):
+        serializer = SubmissionReportCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reporter = request.user if request.user.is_authenticated else None
+        with transaction.atomic():
+            submission = get_object_or_404(
+                Submission.objects.select_for_update().select_related("plant"),
+                pk=pk,
+                status=SubmissionStatus.APPROVED,
+                plant__status=PlantStatus.APPROVED,
+            )
+            if reporter is None:
+                report = SubmissionReport.objects.create(
+                    submission=submission, reason=serializer.validated_data["reason"]
+                )
+                created = True
+            else:
+                report, created = SubmissionReport.objects.get_or_create(
+                    submission=submission,
+                    reporter=reporter,
+                    status=SubmissionReport.Status.OPEN,
+                    defaults={"reason": serializer.validated_data["reason"]},
+                )
+        return Response(
+            SubmissionReportSerializer(report).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
 class SubmissionDetailView(APIView):
     def get_permissions(self):
         return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
@@ -129,7 +171,7 @@ class SubmissionDetailView(APIView):
                 if not submission.visible_to(request.user):
                     raise Http404
                 raise PermissionDenied("Only the owner can edit this submission.")
-            if submission.status != ModerationStatus.CHANGES_REQUESTED:
+            if submission.status != SubmissionStatus.CHANGES_REQUESTED:
                 raise Conflict("Only submissions with changes requested can be edited.")
             serializer = SubmissionWriteSerializer(
                 submission, data=request.data, partial=True, context={"request": request}
@@ -165,7 +207,7 @@ class MapPinsView(APIView):
         box.srid = 4326
 
         qs = Submission.objects.filter(
-            status=ModerationStatus.APPROVED,
+            status=SubmissionStatus.APPROVED,
             plant__status=PlantStatus.APPROVED,
             location__intersects=box,
         )

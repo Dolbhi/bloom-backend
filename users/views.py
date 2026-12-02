@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from core.choices import ModerationStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.permissions import IsModerator
 from core.serializers import paginate_nested
 from submissions.models import Submission
@@ -235,7 +235,11 @@ class PublicUserView(APIView):
         user = get_object_or_404(User, pk=pk, is_active=True)
         data = PublicUserSerializer(user).data
         approved = (
-            Submission.objects.filter(user=user, status=ModerationStatus.APPROVED)
+            Submission.objects.filter(
+                user=user,
+                status=SubmissionStatus.APPROVED,
+                plant__status=PlantStatus.APPROVED,
+            )
             .select_related("plant", "user")
             .order_by("-created_at")
         )

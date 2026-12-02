@@ -5,7 +5,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import ModerationStatus, PlantStatus, SubmissionStatus
 
 # Fields a plant edit (F12) is allowed to change
 EDITABLE_PLANT_FIELDS = ("common_name", "scientific_name", "description")
@@ -50,7 +50,7 @@ class Plant(models.Model):
         if self.scientific_name == "":
             self.scientific_name = None
         hero = self.hero_submission
-        if hero is not None and (hero.plant_id != self.pk or hero.status != ModerationStatus.APPROVED):
+        if hero is not None and (hero.plant_id != self.pk or hero.status != SubmissionStatus.APPROVED):
             raise ValidationError({"hero_submission": "Hero photo must be an approved sighting of this plant."})
 
     def save(self, *args, **kwargs):

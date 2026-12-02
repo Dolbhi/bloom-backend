@@ -150,7 +150,7 @@ class MeTests(APITestCase):
         res = self.client.get("/api/v1/users/me")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(res.data["submissions"]), 1)
-        self.assertEqual(res.data["submissions"][0]["status"], "pending")
+        self.assertEqual(res.data["submissions"][0]["status"], "approved")
         self.assertIsNone(res.data["submissions"][0]["latest_review"])
 
     def test_change_display_name_only(self):
@@ -179,7 +179,7 @@ class PublicProfileTests(APITestCase):
     def test_never_shows_email_or_pending(self):
         user = make_user()
         make_submission(user=user, status="approved")
-        make_submission(user=user)   # pending
+        make_submission(user=user, status="pending")
         res = self.client.get(f"/api/v1/users/{user.id}")
         self.assertEqual(res.status_code, 200)
         self.assertNotIn("email", res.data)

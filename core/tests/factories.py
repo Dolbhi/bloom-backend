@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.utils import timezone
 
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.params import point
 from core.storage import get_storage
 from plants.models import Plant
@@ -63,7 +63,7 @@ def make_plant(name="Golden Wattle", scientific=None, status=PlantStatus.APPROVE
 
 
 def make_submission(user=None, plant=None, lat=MELBOURNE[0], lng=MELBOURNE[1], start=None, end=None,
-                    status=ModerationStatus.PENDING, **extra):
+                    status=SubmissionStatus.APPROVED, **extra):
     today = timezone.localdate()
     start = start or today - timedelta(days=5)
     end = end or start + timedelta(days=30)

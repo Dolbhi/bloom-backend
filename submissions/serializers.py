@@ -4,16 +4,17 @@ from django.db.models import Prefetch
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.images import ImageValidationError, validate_and_scrub
 from core.params import point
 from core.permissions import is_moderator
 from core.serializers import ContributorSerializer, PlantMiniSerializer, PlantMiniStatusSerializer, ReviewMiniSerializer
 from core.storage import content_type_for_key, get_storage, key_belongs_to, photo_url
-from moderation.models import Review
+from moderation.models import ReputationEvent, Review
+from moderation.services import add_reputation
 from plants.models import Plant
 
-from .models import MAX_WINDOW_DAYS, Submission
+from .models import MAX_WINDOW_DAYS, Submission, SubmissionReport
 
 
 def with_latest_review(queryset):
@@ -166,21 +167,45 @@ class SubmissionWriteSerializer(serializers.Serializer):
         ).first()
         return existing or Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
 
+    def _publish_plant_for_submission(self, plant, submission):
+        plant = Plant.objects.select_for_update().get(pk=plant.pk)
+        fields = []
+        if plant.status == PlantStatus.PENDING:
+            plant.status = PlantStatus.APPROVED
+            fields.append("status")
+        if plant.hero_submission_id is None:
+            plant.hero_submission = submission
+            fields.append("hero_submission")
+        if fields:
+            plant.save(update_fields=fields + ["updated_at"])
+        submission.plant = plant
+
     @transaction.atomic
     def create(self, validated_data):
         user = self.context["request"].user
-        return Submission.objects.create(
+        plant = self._plant_for(validated_data, user)
+        submission = Submission.objects.create(
             user=user,
-            plant=self._plant_for(validated_data, user),
+            plant=plant,
             location=point(validated_data["lat"], validated_data["lng"]),
             bloom_start=validated_data["bloom_start"],
             bloom_end=validated_data["bloom_end"],
             description=validated_data.get("description", ""),
             photo_key=validated_data["photo_key"],
+            status=SubmissionStatus.APPROVED,
         )
+        self._publish_plant_for_submission(plant, submission)
+        add_reputation(
+            user.id,
+            settings.BLOOM["REP_SUBMISSION_APPROVED"],
+            ReputationEvent.Reason.SUBMISSION_APPROVED,
+            submission=submission,
+        )
+        return submission
 
+    @transaction.atomic
     def update(self, instance, validated_data):
-        """Apply edits, then send it back to the queue as a new revision."""
+        """Apply edits and publish them as a new revision."""
         user = self.context["request"].user
         if "plant" in validated_data or "new_plant_name" in validated_data:
             instance.plant = self._plant_for(validated_data, user)
@@ -189,9 +214,16 @@ class SubmissionWriteSerializer(serializers.Serializer):
         for field in ("bloom_start", "bloom_end", "description", "photo_key"):
             if field in validated_data:
                 setattr(instance, field, validated_data[field])
-        instance.status = ModerationStatus.PENDING
+        instance.status = SubmissionStatus.APPROVED
         instance.revision += 1
         instance.save()
+        self._publish_plant_for_submission(instance.plant, instance)
+        add_reputation(
+            user.id,
+            settings.BLOOM["REP_SUBMISSION_APPROVED"],
+            ReputationEvent.Reason.SUBMISSION_APPROVED,
+            submission=instance,
+        )
         return instance
 
 
@@ -201,6 +233,16 @@ class SubmissionCreatedSerializer(serializers.ModelSerializer):
     class Meta:
         model = Submission
         fields = ["id", "status", "revision", "plant", "created_at"]
+
+
+class SubmissionReportCreateSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=1000, trim_whitespace=True)
+
+
+class SubmissionReportSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SubmissionReport
+        fields = ["id", "status", "created_at"]
 
 
 # --- Uploads ----------------------------------------------------------------

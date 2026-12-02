@@ -8,12 +8,13 @@ MIN_SUBMISSIONS = RULES["REVIEWER_MIN_SUBMISSIONS"]
 MAX_DECLINED_PERCENT = RULES["REVIEWER_MAX_DECLINED_PERCENT"]
 
 
-def add_submissions(user, approved=0, rejected=0, pending=0):
+def add_submissions(user, approved=0, rejected=0, pending=0, removed=0):
     plant = make_plant()
     for status, count in (
         ("approved", approved),
         ("rejected", rejected),
         ("pending", pending),
+        ("removed", removed),
     ):
         for _ in range(count):
             make_submission(user=user, plant=plant, status=status)
@@ -33,6 +34,15 @@ class ReviewerEligibilityTests(APITestCase):
     def test_reputation_alone_is_not_enough(self):
         user = make_user(reputation=RULES["MODERATOR_REPUTATION"])
         self.assertFalse(user.can_moderate)
+        self.assertEqual(user.reviewer_eligibility["reason"], "not_enough_submissions")
+
+    def test_pending_submissions_do_not_count_toward_the_review_history(self):
+        user = add_submissions(
+            make_user(reputation=RULES["MODERATOR_REPUTATION"]),
+            pending=MIN_SUBMISSIONS,
+        )
+        self.assertFalse(user.can_moderate)
+        self.assertEqual(user.reviewer_eligibility["submissions"], 0)
         self.assertEqual(user.reviewer_eligibility["reason"], "not_enough_submissions")
 
     def test_submissions_alone_are_not_enough(self):
@@ -56,6 +66,17 @@ class ReviewerEligibilityTests(APITestCase):
         rejected = MIN_SUBMISSIONS * MAX_DECLINED_PERCENT // 100
         user = make_user(reputation=RULES["MODERATOR_REPUTATION"])
         add_submissions(user, approved=MIN_SUBMISSIONS - rejected, rejected=rejected)
+        self.assertFalse(user.can_moderate)
+        self.assertEqual(user.reviewer_eligibility["reason"], "too_many_declined_submissions")
+
+    def test_removed_submissions_count_as_declined(self):
+        rejected = MIN_SUBMISSIONS * MAX_DECLINED_PERCENT // 100
+        user = make_user(reputation=RULES["MODERATOR_REPUTATION"])
+        add_submissions(
+            user,
+            approved=MIN_SUBMISSIONS - rejected,
+            removed=rejected,
+        )
         self.assertFalse(user.can_moderate)
         self.assertEqual(user.reviewer_eligibility["reason"], "too_many_declined_submissions")
 
