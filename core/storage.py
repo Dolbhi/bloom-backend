@@ -161,8 +161,15 @@ def get_storage():
     return LocalStorage()
 
 
-def photo_url(key, request=None):
-    """Turns a stored photo_key into a URL the app can load. None if there is no photo."""
+def photo_url(key, request=None, size=None):
+    """Turns a stored photo_key into a URL the app can load. None if there is no photo.
+
+    size=None returns the stored original. size="thumbnail" or "normal" returns the
+    /api/v1/photos/<key>?size=... endpoint, which generates and caches the resized version.
+    """
     if not key:
         return None
+    if size:
+        path = reverse("photo-variant", args=[key])
+        return _absolute(request, f"{path}?size={size}")
     return get_storage().url(key, request)

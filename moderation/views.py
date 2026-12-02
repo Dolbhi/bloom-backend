@@ -45,7 +45,7 @@ class QueueView(APIView):
                 {
                     "type": "submission",
                     "id": s.id,
-                    "thumbnail_url": photo_url(s.photo_key, request),
+                    "thumbnail_url": photo_url(s.photo_key, request, size="thumbnail"),
                     "plant_name": s.plant.common_name,
                     "plant_status": s.plant.status,
                     "revision": s.revision,
@@ -105,7 +105,7 @@ class SubmissionReviewView(APIView):
             "id": s.id,
             "status": s.status,
             "revision": s.revision,
-            "photo_url": photo_url(s.photo_key, request),
+            "photo_url": photo_url(s.photo_key, request, size="normal"),
             "plant": {"id": s.plant_id, "common_name": s.plant.common_name, "status": s.plant.status,
                       "scientific_name": s.plant.scientific_name},
             "lat": s.lat,
