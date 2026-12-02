@@ -5,7 +5,7 @@ from core.tests.factories import make_moderator, make_plant, make_submission, ma
 from moderation.models import ReputationEvent, Review
 from moderation.services import add_reputation, rebuild_reputation
 from plants.models import PlantEdit
-from submissions.models import SubmissionReport
+from submissions.models import Submission, SubmissionReport
 
 REP = settings.BLOOM
 
