@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
@@ -14,8 +16,9 @@ EDITABLE_PLANT_FIELDS = ("common_name", "scientific_name", "description")
 class Plant(models.Model):
     """One species page. Groups many submissions (sightings)."""
 
-    common_name = models.CharField(max_length=120)          # not unique: several plants share common names
-    scientific_name = models.CharField(max_length=200, null=True, blank=True)
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    common_name = models.CharField(max_length=80)           # not unique: several plants share common names
+    scientific_name = models.CharField(max_length=120, null=True, blank=True)
     description = models.TextField(blank=True, default="")
     status = models.CharField(max_length=10, choices=PlantStatus.choices, default=PlantStatus.APPROVED)
     created_by = models.ForeignKey(
@@ -67,6 +70,7 @@ class Plant(models.Model):
 class PlantEdit(models.Model):
     """A "Suggest edit" request on a plant (F12). Goes through moderation like a submission."""
 
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     plant = models.ForeignKey(Plant, on_delete=models.CASCADE, related_name="edits")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="plant_edits")
     proposed_changes = models.JSONField()

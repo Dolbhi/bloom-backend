@@ -1,4 +1,6 @@
 """Parsing helpers for query-string parameters. Every error is a 400 with a field message."""
+from uuid import UUID
+
 from django.contrib.gis.geos import Point
 from rest_framework.exceptions import ValidationError
 
@@ -74,13 +76,14 @@ def boolean(params, name):
     raise ValidationError({name: ["Must be true or false."]})
 
 
-def positive_int(params, name):
+def uuid_value(params, name):
     raw = params.get(name)
     if raw in (None, ""):
         return None
-    if not raw.isdigit():
-        raise ValidationError({name: ["Must be a positive whole number."]})
-    return int(raw)
+    try:
+        return UUID(raw)
+    except (AttributeError, TypeError, ValueError):
+        raise ValidationError({name: ["Must be a UUID."]})
 
 
 def choice(params, name, options):
