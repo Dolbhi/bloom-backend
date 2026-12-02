@@ -1,6 +1,7 @@
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -11,15 +12,43 @@ from .tokens import email_verification_token, password_reset_token
 from .utils import decode_uid
 
 
+class ReviewerEligibilitySerializer(serializers.Serializer):
+    eligible = serializers.BooleanField()
+    reason = serializers.CharField()
+    disabled = serializers.BooleanField()
+    reputation = serializers.IntegerField()
+    reputation_required = serializers.IntegerField()
+    submissions = serializers.IntegerField()
+    submissions_required = serializers.IntegerField()
+    declined_submissions = serializers.IntegerField()
+    declined_percent = serializers.IntegerField()
+    max_declined_percent = serializers.IntegerField()
+
+
+class ReviewerStatusSerializer(serializers.Serializer):
+    disabled = serializers.BooleanField()
+
+
 class UserSerializer(serializers.ModelSerializer):
     """The logged-in user's own account (includes email)."""
 
     can_moderate = serializers.BooleanField(read_only=True)
+    reviewer_eligibility = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "email", "display_name", "reputation", "role", "is_email_verified", "can_moderate"]
-        read_only_fields = ["id", "email", "reputation", "role", "is_email_verified"]
+        fields = [
+            "id", "email", "display_name", "reputation", "role", "is_email_verified",
+            "can_moderate", "reviewer_disabled", "reviewer_eligibility",
+        ]
+        read_only_fields = [
+            "id", "email", "reputation", "role", "is_email_verified",
+            "can_moderate", "reviewer_disabled", "reviewer_eligibility",
+        ]
+
+    @extend_schema_field(ReviewerEligibilitySerializer)
+    def get_reviewer_eligibility(self, obj):
+        return obj.reviewer_eligibility
 
 
 class SignupSerializer(serializers.Serializer):

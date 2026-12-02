@@ -11,17 +11,23 @@ from core.permissions import IsModerator
 from core.storage import photo_url
 from plants.models import PlantEdit
 from submissions.duplicates import possible_duplicates
-from submissions.models import Submission
+from submissions.models import Submission, SubmissionReport
 
 from . import services
 from .models import Review
-from .serializers import DecisionSerializer, ReviewHistorySerializer, contributor_block
+from .serializers import (
+    DecisionSerializer,
+    PlantEditDecisionSerializer,
+    ReviewHistorySerializer,
+    SubmissionDecisionSerializer,
+    contributor_block,
+)
 
-QUEUE_TYPES = ("submission", "plant_edit")
+QUEUE_TYPES = ("plant_edit", "report")
 
 
 class QueueView(APIView):
-    """Pending submissions + plant edits, oldest first. Your own items are left out."""
+    """Pending plant edits and open reports, oldest first; own content is excluded."""
 
     permission_classes = [IsModerator]
 
@@ -34,27 +40,6 @@ class QueueView(APIView):
     def get(self, request):
         kind = params.choice(request.query_params, "type", QUEUE_TYPES)
         items = []
-
-        if kind in (None, "submission"):
-            subs = (
-                Submission.objects.filter(status=ModerationStatus.PENDING)
-                .exclude(user=request.user)
-                .select_related("plant", "user")
-            )
-            items += [
-                {
-                    "type": "submission",
-                    "id": s.id,
-                    "thumbnail_url": photo_url(s.photo_key, request, size="thumbnail"),
-                    "plant_name": s.plant.common_name,
-                    "plant_status": s.plant.status,
-                    "revision": s.revision,
-                    "contributor": contributor_block(s.user),
-                    "created_at": s.created_at,
-                    "queued_at": s.updated_at,   # resubmissions re-enter the queue at their resubmit time
-                }
-                for s in subs
-            ]
 
         if kind in (None, "plant_edit"):
             edits = (
@@ -73,6 +58,27 @@ class QueueView(APIView):
                     "queued_at": e.updated_at,
                 }
                 for e in edits
+            ]
+
+        if kind in (None, "report"):
+            reports = (
+                SubmissionReport.objects.filter(status=SubmissionReport.Status.OPEN)
+                .exclude(submission__user=request.user)
+                .select_related("submission__plant", "submission__user")
+            )
+            items += [
+                {
+                    "type": "report",
+                    "id": report.id,
+                    "submission_id": report.submission_id,
+                    "thumbnail_url": photo_url(report.submission.photo_key, request),
+                    "plant_name": report.submission.plant.common_name,
+                    "reason": report.reason,
+                    "contributor": contributor_block(report.submission.user),
+                    "created_at": report.created_at,
+                    "queued_at": report.created_at,
+                }
+                for report in reports
             ]
 
         items.sort(key=lambda i: i["queued_at"])
@@ -117,6 +123,16 @@ class SubmissionReviewView(APIView):
             "is_own": s.user_id == request.user.id,
             "possible_duplicates": possible_duplicates(s),
             "previous_reviews": ReviewHistorySerializer(history, many=True).data,
+            "reports": [
+                {
+                    "id": report.id,
+                    "reason": report.reason,
+                    "status": report.status,
+                    "created_at": report.created_at,
+                    "resolved_at": report.resolved_at,
+                }
+                for report in s.reports.order_by("-created_at")
+            ],
             "created_at": s.created_at,
             "updated_at": s.updated_at,
         })
@@ -125,10 +141,10 @@ class SubmissionReviewView(APIView):
 class SubmissionDecisionView(APIView):
     permission_classes = [IsModerator]
 
-    @extend_schema(request=DecisionSerializer, responses=OpenApiTypes.OBJECT, tags=["moderation"])
+    @extend_schema(request=SubmissionDecisionSerializer, responses=OpenApiTypes.OBJECT, tags=["moderation"])
     def post(self, request, pk):
         submission = get_object_or_404(Submission, pk=pk)
-        serializer = DecisionSerializer(data=request.data)
+        serializer = SubmissionDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = services.decide_submission(submission.pk, request.user, **serializer.validated_data)
         return Response(_decision_response("submission", submission.pk, result))
@@ -163,7 +179,21 @@ class PlantEditDecisionView(APIView):
     @extend_schema(request=DecisionSerializer, responses=OpenApiTypes.OBJECT, tags=["moderation"])
     def post(self, request, pk):
         edit = get_object_or_404(PlantEdit, pk=pk)
-        serializer = DecisionSerializer(data=request.data)
+        serializer = PlantEditDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = services.decide_plant_edit(edit.pk, request.user, **serializer.validated_data)
         return Response(_decision_response("plant_edit", edit.pk, result))
+
+
+class SubmissionReportDismissView(APIView):
+    permission_classes = [IsModerator]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["moderation"])
+    def post(self, request, pk):
+        report = get_object_or_404(SubmissionReport, pk=pk)
+        resolved = services.dismiss_submission_report(report.pk, request.user)
+        return Response({
+            "id": resolved.id,
+            "status": resolved.status,
+            "resolved_at": resolved.resolved_at,
+        })

@@ -40,9 +40,9 @@ class Review(models.Model):
             ),
             # One decision per version of a submission
             models.UniqueConstraint(
-                fields=["submission", "submission_revision"],
+                fields=["submission", "submission_revision", "decision"],
                 condition=Q(submission__isnull=False),
-                name="review_one_per_revision",
+                name="review_one_decision_per_revision",
             ),
         ]
 
@@ -54,6 +54,7 @@ class Review(models.Model):
 class ReputationReason(models.TextChoices):
     SUBMISSION_APPROVED = "submission_approved"
     SUBMISSION_REJECTED = "submission_rejected"
+    SUBMISSION_REMOVED = "submission_removed"
     EDIT_APPROVED = "edit_approved"
     EDIT_REJECTED = "edit_rejected"
     REVIEW_COMPLETED = "review_completed"
@@ -69,6 +70,13 @@ class ReputationEvent(models.Model):
     delta = models.IntegerField()
     reason = models.CharField(max_length=30, choices=Reason.choices)
     review = models.ForeignKey(Review, null=True, blank=True, on_delete=models.SET_NULL, related_name="reputation_events")
+    submission = models.ForeignKey(
+        "submissions.Submission",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reputation_events",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

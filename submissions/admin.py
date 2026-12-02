@@ -22,14 +22,9 @@ def _decide(modeladmin, request, queryset, decision):
         modeladmin.message_user(request, f"{decision}: {done} submission(s).", messages.SUCCESS)
 
 
-@admin.action(description="Approve selected (updates reputation)")
-def approve(modeladmin, request, queryset):
-    _decide(modeladmin, request, queryset, Decision.APPROVE)
-
-
-@admin.action(description="Reject selected as spam (updates reputation)")
-def reject(modeladmin, request, queryset):
-    _decide(modeladmin, request, queryset, Decision.REJECT)
+@admin.action(description="Take down selected public submissions")
+def take_down(modeladmin, request, queryset):
+    _decide(modeladmin, request, queryset, Decision.REMOVE)
 
 
 @admin.register(Submission)
@@ -40,7 +35,7 @@ class SubmissionAdmin(GISModelAdmin):
     list_select_related = ("plant", "user")
     autocomplete_fields = ("plant", "user")
     readonly_fields = ("photo", "status", "revision", "created_at", "updated_at")
-    actions = [approve, reject]
+    actions = [take_down]
     ordering = ("-created_at",)
 
     @admin.display(description="Photo")

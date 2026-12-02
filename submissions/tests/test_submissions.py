@@ -1,6 +1,7 @@
 from datetime import date
 from io import BytesIO
 
+from django.conf import settings
 from django.test import override_settings
 from PIL import Image
 from rest_framework.test import APITestCase
@@ -14,8 +15,9 @@ from core.tests.factories import (
     make_submission,
     make_user,
 )
+from moderation.models import ReputationEvent
 from plants.models import Plant
-from submissions.models import Submission
+from submissions.models import Submission, SubmissionReport
 
 
 class UploadTests(TempMediaMixin, APITestCase):
@@ -62,19 +64,29 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
     def test_create_with_existing_plant(self):
         res = self.client.post("/api/v1/submissions", self.body())
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["status"], "pending")
+        self.assertEqual(res.data["status"], "approved")
         self.assertEqual(res.data["revision"], 1)
         s = Submission.objects.get(pk=res.data["id"])
         self.assertEqual(s.user, self.user)
         self.assertAlmostEqual(s.location.x, 145.06)   # longitude first
         self.assertAlmostEqual(s.location.y, -37.88)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
+        self.assertEqual(
+            ReputationEvent.objects.get(submission=s).reason,
+            ReputationEvent.Reason.SUBMISSION_APPROVED,
+        )
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{s.id}").status_code, 200)
 
     def test_create_with_new_plant_name(self):
         res = self.client.post("/api/v1/submissions", self.body(plant_id=None, new_plant_name="Purple tree on Neerim Rd"))
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["plant"]["status"], "pending")
+        self.assertEqual(res.data["plant"]["status"], "approved")
         plant = Plant.objects.get(pk=res.data["plant"]["id"])
         self.assertEqual(plant.created_by, self.user)
+        self.assertEqual(plant.status, "approved")
+        self.assertEqual(plant.hero_submission_id, res.data["id"])
 
     def test_rejects_non_image_photo(self):
         key = self.put_photo(f"submissions/{self.user.id}/2026/11/bad.jpg", b"not an image")
@@ -152,9 +164,9 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
 
 
 class VisibilityTests(APITestCase):
-    def test_pending_only_for_owner_and_moderators(self):
+    def test_removed_sighting_only_for_owner_and_moderators(self):
         owner = make_user()
-        s = make_submission(user=owner)
+        s = make_submission(user=owner, status="removed")
         url = f"/api/v1/submissions/{s.id}"
         self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_authenticate(make_user())
@@ -182,11 +194,13 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         key = self.put_photo(f"submissions/{self.owner.id}/2026/11/new.jpg")
         res = self.client.patch(self.url, {"photo_key": key, "description": "Retook the photo"})
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(res.data["status"], "pending")
+        self.assertEqual(res.data["status"], "approved")
         self.assertEqual(res.data["revision"], 2)
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
 
     def test_only_while_changes_requested(self):
-        self.sub.status = "pending"
+        self.sub.status = "approved"
         self.sub.save()
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.patch(self.url, {"description": "x"}).status_code, 409)
@@ -202,3 +216,52 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         res = self.client.patch(self.url, {"bloom_end": str(date(2000, 1, 1))})
         self.assertEqual(res.status_code, 400)
         self.assertIn("bloom_end", res.data)
+
+
+class SubmissionReportTests(APITestCase):
+    def setUp(self):
+        self.submission = make_submission()
+        self.url = f"/api/v1/submissions/{self.submission.id}/reports"
+
+    def test_anonymous_report_is_queued_without_taking_submission_down(self):
+        res = self.client.post(self.url, {"reason": "The photo does not show this plant."})
+        self.assertEqual(res.status_code, 201, res.data)
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "approved")
+        self.assertEqual(SubmissionReport.objects.get().status, SubmissionReport.Status.OPEN)
+        self.assertEqual(
+            self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200
+        )
+
+    def test_authenticated_report_is_idempotent_while_open(self):
+        self.client.force_authenticate(make_user())
+        payload = {"reason": "This looks like spam."}
+        first = self.client.post(self.url, payload)
+        second = self.client.post(self.url, payload)
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(SubmissionReport.objects.count(), 1)
+
+    def test_report_only_accepts_public_submissions(self):
+        removed = make_submission(status="removed")
+        res = self.client.post(
+            f"/api/v1/submissions/{removed.id}/reports", {"reason": "Not public."}
+        )
+        self.assertEqual(res.status_code, 404)
+
+        hidden_plant = make_plant(status="pending", created_by=make_user())
+        approved_sighting = make_submission(plant=hidden_plant, status="approved")
+        self.assertEqual(
+            self.client.get(f"/api/v1/submissions/{approved_sighting.id}").status_code, 404
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/submissions/{approved_sighting.id}/reports",
+                {"reason": "The plant is not public."},
+            ).status_code,
+            404,
+        )
+
+    def test_reports_require_a_reason(self):
+        self.assertEqual(self.client.post(self.url, {}).status_code, 400)
+        self.assertEqual(self.client.post(self.url, {"reason": ""}).status_code, 400)

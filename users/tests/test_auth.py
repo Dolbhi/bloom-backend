@@ -1,7 +1,7 @@
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
-from core.tests.factories import make_submission, make_user
+from core.tests.factories import make_plant, make_submission, make_user
 
 PASSWORD = "correct-horse-battery-9"
 
@@ -150,7 +150,7 @@ class MeTests(APITestCase):
         res = self.client.get("/api/v1/users/me")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(res.data["submissions"]), 1)
-        self.assertEqual(res.data["submissions"][0]["status"], "pending")
+        self.assertEqual(res.data["submissions"][0]["status"], "approved")
         self.assertIsNone(res.data["submissions"][0]["latest_review"])
 
     def test_change_display_name_only(self):
@@ -166,16 +166,20 @@ class MeTests(APITestCase):
     def test_reputation_threshold_unlocks_review(self):
         from django.conf import settings
 
-        user = make_user(reputation=settings.BLOOM["MODERATOR_REPUTATION"])
+        rules = settings.BLOOM
+        user = make_user(reputation=rules["MODERATOR_REPUTATION"])
+        plant = make_plant()
+        for _ in range(rules["REVIEWER_MIN_SUBMISSIONS"]):
+            make_submission(user=user, plant=plant, status="approved")
         self.client.force_authenticate(user)
         self.assertTrue(self.client.get("/api/v1/users/me").data["can_moderate"])
 
 
 class PublicProfileTests(APITestCase):
-    def test_never_shows_email_or_pending(self):
+    def test_never_shows_email_or_removed_sightings(self):
         user = make_user()
         make_submission(user=user, status="approved")
-        make_submission(user=user)   # pending
+        make_submission(user=user, status="removed")
         res = self.client.get(f"/api/v1/users/{user.id}")
         self.assertEqual(res.status_code, 200)
         self.assertNotIn("email", res.data)

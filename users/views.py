@@ -12,7 +12,8 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from core.choices import ModerationStatus
+from core.choices import PlantStatus, SubmissionStatus
+from core.permissions import IsModerator
 from core.serializers import paginate_nested
 from submissions.models import Submission
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
@@ -27,6 +28,8 @@ from .serializers import (
     PublicUserSerializer,
     RefreshSerializer,
     ResendVerificationSerializer,
+    ReviewerEligibilitySerializer,
+    ReviewerStatusSerializer,
     SignupSerializer,
     UserSerializer,
     VerifyEmailSerializer,
@@ -181,6 +184,8 @@ class MeView(APIView):
             "display_name": serializers.CharField(), "reputation": serializers.IntegerField(),
             "role": serializers.CharField(), "is_email_verified": serializers.BooleanField(),
             "can_moderate": serializers.BooleanField(),
+            "reviewer_disabled": serializers.BooleanField(),
+            "reviewer_eligibility": ReviewerEligibilitySerializer(),
             "submissions": MySubmissionSerializer(many=True),
         }),
         tags=["users"],
@@ -194,6 +199,27 @@ class MeView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(self._payload(request))
+
+
+class ReviewerStatusView(APIView):
+    """Moderator switch to disable/enable review access regardless of the metrics."""
+
+    permission_classes = [IsModerator]
+
+    @extend_schema(
+        request=ReviewerStatusSerializer,
+        responses=inline_serializer("ReviewerStatusResponse", {
+            "reviewer_disabled": serializers.BooleanField(),
+        }),
+        tags=["users"],
+    )
+    def patch(self, request, pk):
+        user = get_object_or_404(User, pk=pk)
+        serializer = ReviewerStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user.reviewer_disabled = serializer.validated_data["disabled"]
+        user.save(update_fields=["reviewer_disabled"])
+        return Response({"reviewer_disabled": user.reviewer_disabled})
 
 
 class PublicUserView(APIView):
@@ -215,7 +241,11 @@ class PublicUserView(APIView):
         user = get_object_or_404(User, pk=pk, is_active=True)
         data = PublicUserSerializer(user).data
         approved = (
-            Submission.objects.filter(user=user, status=ModerationStatus.APPROVED)
+            Submission.objects.filter(
+                user=user,
+                status=SubmissionStatus.APPROVED,
+                plant__status=PlantStatus.APPROVED,
+            )
             .select_related("plant", "user")
             .order_by("-created_at")
         )

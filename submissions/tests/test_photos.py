@@ -80,8 +80,8 @@ class PhotoVariantTests(TempMediaMixin, APITestCase):
         res = self.client.get(reverse("photo-variant", args=["submissions/0/missing.jpg"]))
         self.assertEqual(res.status_code, 404)
 
-    def test_pending_photo_only_for_owner_and_moderator(self):
-        self.sub.status = "pending"
+    def test_removed_photo_only_for_owner_and_moderator(self):
+        self.sub.status = "removed"
         self.sub.save(update_fields=["status"])
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.client.force_authenticate(make_user())

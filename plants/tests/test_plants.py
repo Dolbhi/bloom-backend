@@ -70,7 +70,7 @@ class DetailTests(APITestCase):
         today = timezone.localdate()
         for _ in range(3):
             make_submission(plant=plant, status="approved", start=today - timedelta(days=5), end=today + timedelta(days=20))
-        make_submission(plant=plant)   # pending: not counted
+        make_submission(plant=plant, status="removed")   # removed: not counted
         res = self.client.get(f"/api/v1/plants/{plant.id}", {"lat": -37.81, "lng": 144.96})
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data["prediction"]["based_on"], 3)

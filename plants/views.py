@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core import bloom, params
-from core.choices import ModerationStatus, PlantStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.serializers import paginate_nested
 from core.storage import photo_url
 from submissions.serializers import GallerySubmissionSerializer
@@ -90,9 +90,9 @@ class PlantDetailView(APIView):
             raise Http404
         lat, lng = params.lat_lng(request.query_params)
 
-        approved = plant.submissions.filter(status=ModerationStatus.APPROVED)
+        approved = plant.submissions.filter(status=SubmissionStatus.APPROVED)
         hero = plant.hero_submission
-        if hero is None or hero.status != ModerationStatus.APPROVED:
+        if hero is None or hero.status != SubmissionStatus.APPROVED:
             hero = approved.order_by("created_at").first()
 
         locations = [
