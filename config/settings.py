@@ -256,8 +256,11 @@ BLOOM = {
     "REP_EDIT_APPROVED": env_int("REP_EDIT_APPROVED", 5),
     "REP_EDIT_REJECTED": env_int("REP_EDIT_REJECTED", -5),
     "REP_REVIEW_COMPLETED": env_int("REP_REVIEW_COMPLETED", 2),
-    # Reputation that unlocks the Review tab. Set to 0 or below to disable (admin-promoted moderators only).
+    # Reputation AND accepted submissions needed to unlock the Review tab automatically.
+    # Set MODERATOR_REPUTATION to 0 or below to turn off metric-based review access
+    # entirely (only admin-promoted moderators/admins keep it).
     "MODERATOR_REPUTATION": env_int("MODERATOR_REPUTATION", 100),
+    "REVIEWER_MIN_APPROVED_SUBMISSIONS": env_int("REVIEWER_MIN_APPROVED_SUBMISSIONS", 3),
     # Contributors below this are flagged "low_reputation" in the queue (stricter review).
     "LOW_REPUTATION": env_int("LOW_REPUTATION", 0),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),

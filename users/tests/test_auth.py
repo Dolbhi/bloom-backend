@@ -166,7 +166,10 @@ class MeTests(APITestCase):
     def test_reputation_threshold_unlocks_review(self):
         from django.conf import settings
 
-        user = make_user(reputation=settings.BLOOM["MODERATOR_REPUTATION"])
+        rules = settings.BLOOM
+        user = make_user(reputation=rules["MODERATOR_REPUTATION"])
+        for _ in range(rules["REVIEWER_MIN_APPROVED_SUBMISSIONS"]):
+            make_submission(user=user, status="approved")
         self.client.force_authenticate(user)
         self.assertTrue(self.client.get("/api/v1/users/me").data["can_moderate"])
 

@@ -21,9 +21,16 @@ class PermissionTests(APITestCase):
     def test_anonymous_blocked(self):
         self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 401)
 
-    def test_high_reputation_user_allowed(self):
-        self.client.force_authenticate(make_user(reputation=REP["MODERATOR_REPUTATION"]))
+    def test_high_reputation_and_accepted_contributions_allowed(self):
+        user = make_user(reputation=REP["MODERATOR_REPUTATION"])
+        for _ in range(REP["REVIEWER_MIN_APPROVED_SUBMISSIONS"]):
+            make_submission(user=user, status="approved")
+        self.client.force_authenticate(user)
         self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 200)
+
+    def test_high_reputation_without_accepted_contributions_blocked(self):
+        self.client.force_authenticate(make_user(reputation=REP["MODERATOR_REPUTATION"]))
+        self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 403)
 
 
 class QueueTests(APITestCase):
