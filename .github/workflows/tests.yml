@@ -58,3 +58,6 @@ jobs:
 
       - name: Run all tests
         run: python manage.py test
+
+      - name: Validate OpenAPI schema
+        run: python manage.py spectacular --validate --fail-on-warn --file /tmp/openapi.yml
