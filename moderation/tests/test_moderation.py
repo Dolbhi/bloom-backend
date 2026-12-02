@@ -21,15 +21,31 @@ class PermissionTests(APITestCase):
     def test_anonymous_blocked(self):
         self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 401)
 
-    def test_high_reputation_and_accepted_contributions_allowed(self):
+    def add_submissions(self, user, approved=0, rejected=0):
+        plant = make_plant()
+        for status, count in (("approved", approved), ("rejected", rejected)):
+            for _ in range(count):
+                make_submission(user=user, plant=plant, status=status)
+
+    def test_high_reputation_and_good_contribution_history_allowed(self):
         user = make_user(reputation=REP["MODERATOR_REPUTATION"])
-        for _ in range(REP["REVIEWER_MIN_APPROVED_SUBMISSIONS"]):
-            make_submission(user=user, status="approved")
+        self.add_submissions(user, approved=REP["REVIEWER_MIN_SUBMISSIONS"])
         self.client.force_authenticate(user)
         self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 200)
 
-    def test_high_reputation_without_accepted_contributions_blocked(self):
+    def test_high_reputation_without_enough_submissions_blocked(self):
         self.client.force_authenticate(make_user(reputation=REP["MODERATOR_REPUTATION"]))
+        self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 403)
+
+    def test_high_reputation_with_too_many_declined_blocked(self):
+        rejected = REP["REVIEWER_MIN_SUBMISSIONS"] * REP["REVIEWER_MAX_DECLINED_PERCENT"] // 100
+        user = make_user(reputation=REP["MODERATOR_REPUTATION"])
+        self.add_submissions(
+            user,
+            approved=REP["REVIEWER_MIN_SUBMISSIONS"] - rejected,
+            rejected=rejected,
+        )
+        self.client.force_authenticate(user)
         self.assertEqual(self.client.get("/api/v1/moderation/queue").status_code, 403)
 
 

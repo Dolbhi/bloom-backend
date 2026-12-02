@@ -18,8 +18,11 @@ class ReviewerEligibilitySerializer(serializers.Serializer):
     disabled = serializers.BooleanField()
     reputation = serializers.IntegerField()
     reputation_required = serializers.IntegerField()
-    approved_submissions = serializers.IntegerField()
-    approved_submissions_required = serializers.IntegerField()
+    submissions = serializers.IntegerField()
+    submissions_required = serializers.IntegerField()
+    declined_submissions = serializers.IntegerField()
+    declined_percent = serializers.IntegerField()
+    max_declined_percent = serializers.IntegerField()
 
 
 class ReviewerStatusSerializer(serializers.Serializer):

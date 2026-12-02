@@ -13,17 +13,3 @@ class IsModerator(BasePermission):
 
 def is_moderator(user):
     return bool(user and user.is_authenticated and user.can_moderate)
-
-
-class IsAdmin(BasePermission):
-    """Admin role or superuser. Used for actions regular users must not perform."""
-
-    message = "Only admins can do this."
-
-    def has_permission(self, request, view):
-        user = request.user
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.is_superuser or getattr(user, "role", None) == "admin")
-        )

@@ -1,7 +1,7 @@
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
-from core.tests.factories import make_submission, make_user
+from core.tests.factories import make_plant, make_submission, make_user
 
 PASSWORD = "correct-horse-battery-9"
 
@@ -168,8 +168,9 @@ class MeTests(APITestCase):
 
         rules = settings.BLOOM
         user = make_user(reputation=rules["MODERATOR_REPUTATION"])
-        for _ in range(rules["REVIEWER_MIN_APPROVED_SUBMISSIONS"]):
-            make_submission(user=user, status="approved")
+        plant = make_plant()
+        for _ in range(rules["REVIEWER_MIN_SUBMISSIONS"]):
+            make_submission(user=user, plant=plant, status="approved")
         self.client.force_authenticate(user)
         self.assertTrue(self.client.get("/api/v1/users/me").data["can_moderate"])
 

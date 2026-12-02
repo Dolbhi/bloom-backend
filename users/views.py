@@ -13,7 +13,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.choices import ModerationStatus
-from core.permissions import IsAdmin
+from core.permissions import IsModerator
 from core.serializers import paginate_nested
 from submissions.models import Submission
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
@@ -202,9 +202,9 @@ class MeView(APIView):
 
 
 class ReviewerStatusView(APIView):
-    """Admin-only switch to disable/enable review access regardless of the metrics."""
+    """Moderator switch to disable/enable review access regardless of the metrics."""
 
-    permission_classes = [IsAdmin]
+    permission_classes = [IsModerator]
 
     @extend_schema(request=ReviewerStatusSerializer, responses=UserSerializer, tags=["users"])
     def patch(self, request, pk):
