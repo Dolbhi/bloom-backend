@@ -289,6 +289,13 @@ PHOTO_MAX_DIMENSION = env_int("PHOTO_MAX_DIMENSION", 6000)      # longest side, 
 PHOTO_MAX_PIXELS = env_int("PHOTO_MAX_PIXELS", 24_000_000)      # width * height
 PHOTO_UPLOAD_EXPIRES = env_int("PHOTO_UPLOAD_EXPIRES", 300)
 PHOTO_ALLOWED_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/heic": "heic"}
+# Longest edge in pixels for each size served to the app. Thumbnails are for scrolling lists;
+# normal is for a full-screen photo on a phone (no need to download the original 12 MP file).
+PHOTO_SIZES = {
+    "thumbnail": env_int("PHOTO_THUMBNAIL_PX", 400),
+    "normal": env_int("PHOTO_NORMAL_PX", 1200),
+}
+PHOTO_JPEG_QUALITY = env_int("PHOTO_JPEG_QUALITY", 82)
 
 S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL")          # e.g. https://<account>.r2.cloudflarestorage.com
 S3_REGION = os.environ.get("S3_REGION", "auto")

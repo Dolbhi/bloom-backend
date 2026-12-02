@@ -38,7 +38,7 @@ class MapPinsTests(APITestCase):
         self.assertEqual(pin["plant"]["common_name"], "Golden Wattle")
         self.assertEqual(pin["bloom_status"], "blooming_now")
 
-    def test_local_photo_url_keeps_host(self):
+    def test_thumbnail_url_uses_photo_endpoint(self):
         # Regression: MEDIA_URL "/media/" once produced "http://media/..." (a "//" path reads as a host)
         make_submission(plant=self.wattle, status="approved")
         with override_settings(PHOTO_STORAGE="local"):
@@ -47,7 +47,8 @@ class MapPinsTests(APITestCase):
                 url = self.client.get("/api/v1/map/pins", {"bbox": BBOX}).data["results"][0]["thumbnail_url"]
             finally:
                 get_storage.cache_clear()
-        self.assertTrue(url.startswith("http://testserver/media/submissions/"), url)
+        self.assertTrue(url.startswith("http://testserver/api/v1/photos/submissions/"), url)
+        self.assertIn("size=thumbnail", url)
 
     def test_plant_filter(self):
         a = make_submission(plant=self.wattle, status="approved")

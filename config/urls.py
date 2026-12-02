@@ -7,7 +7,7 @@ from django.views.static import serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from plants.views import CalendarView, PlantListView
-from submissions.views import SubmissionCreateView
+from submissions.views import PhotoView, SubmissionCreateView
 
 admin.site.site_header = "Bloom admin"
 admin.site.site_title = "Bloom admin"
@@ -43,6 +43,7 @@ api_v1 = [
     path("map/", include("submissions.urls_map")),
     path("calendar", CalendarView.as_view(), name="calendar"),
     path("uploads/", include("submissions.urls_uploads")),
+    path("photos/<path:key>", PhotoView.as_view(), name="photo-variant"),
     path("submissions", SubmissionCreateView.as_view(), name="submissions-create"),
     path("submissions/", include("submissions.urls")),
     path("moderation/", include("moderation.urls")),

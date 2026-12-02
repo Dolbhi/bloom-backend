@@ -35,12 +35,17 @@ def latest_review_of(submission):
 
 class _SubmissionRead(serializers.ModelSerializer):
     photo_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
     lat = serializers.FloatField(read_only=True)
     lng = serializers.FloatField(read_only=True)
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_photo_url(self, obj):
-        return photo_url(obj.photo_key, self.context.get("request"))
+        return photo_url(obj.photo_key, self.context.get("request"), size="normal")
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_thumbnail_url(self, obj):
+        return photo_url(obj.photo_key, self.context.get("request"), size="thumbnail")
 
 
 class MySubmissionSerializer(_SubmissionRead):
@@ -51,8 +56,8 @@ class MySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "status", "revision", "lat", "lng", "bloom_start", "bloom_end",
-                  "description", "latest_review", "created_at", "updated_at"]
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "status", "revision", "lat", "lng", "bloom_start",
+                  "bloom_end", "description", "latest_review", "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -67,7 +72,8 @@ class GallerySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "bloom_start", "bloom_end", "contributor", "created_at"]
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "bloom_start", "bloom_end", "contributor",
+                  "created_at"]
 
 
 class SubmissionDetailSerializer(_SubmissionRead):
@@ -77,8 +83,8 @@ class SubmissionDetailSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "photo_url", "lat", "lng", "bloom_start", "bloom_end",
-                  "description", "contributor", "latest_review", "created_at", "updated_at"]
+        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "lat", "lng", "bloom_start",
+                  "bloom_end", "description", "contributor", "latest_review", "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
