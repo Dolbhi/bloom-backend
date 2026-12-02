@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.gis.db import models as gis
+from django.contrib.postgres.indexes import GistIndex
 from django.db import models
 from django.db.models import F, Q
 
@@ -15,8 +16,8 @@ class Submission(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="submissions")
     plant = models.ForeignKey("plants.Plant", on_delete=models.RESTRICT, related_name="submissions")
     # ⚠️ Longitude first: Point(lng, lat). geography=True -> distances in metres.
-    # GeoDjango adds a GiST spatial index automatically (spatial_index=True by default).
-    location = gis.PointField(geography=True, srid=4326)
+    # The GiST spatial index is declared explicitly in Meta.indexes below.
+    location = gis.PointField(geography=True, srid=4326, spatial_index=False)
     bloom_start = models.DateField()
     bloom_end = models.DateField()
     description = models.TextField(blank=True, default="")
@@ -36,6 +37,9 @@ class Submission(models.Model):
             models.Index(fields=["plant"], condition=Q(status="approved"), name="submission_plant_approved_idx"),
             models.Index(fields=["created_at"], condition=Q(status="pending"), name="submission_pending_idx"),
             models.Index(fields=["user", "-created_at"], name="submission_user_idx"),
+            models.Index(fields=["bloom_start", "bloom_end"], name="submission_bloom_window_idx"),
+            models.Index(fields=["status"], name="submission_status_idx"),
+            GistIndex(fields=["location"], name="submission_location_idx"),
         ]
 
     def __str__(self):
