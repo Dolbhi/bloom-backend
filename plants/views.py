@@ -6,16 +6,18 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core import bloom, params
 from core.choices import PlantStatus, SubmissionStatus
 from core.serializers import paginate_nested
+from core.permissions import IsVerified
+from core.pagination import CURSOR_PARAMETERS, CursorPagination
 from core.storage import photo_url
 from submissions.serializers import GallerySubmissionSerializer
 
@@ -39,6 +41,7 @@ class PlantSearchView(APIView):
     permission_classes = [AllowAny]
 
     @extend_schema(
+        operation_id="plants_search",
         parameters=[OpenApiParameter("q", OpenApiTypes.STR, required=True, description="At least 2 characters")],
         responses=PlantSearchSerializer(many=True),
         tags=["plants"],
@@ -72,10 +75,22 @@ class PlantListView(APIView):
 
     permission_classes = [AllowAny]
 
-    @extend_schema(responses=PlantListSerializer(many=True), tags=["plants"])
+    @extend_schema(
+        operation_id="plants_list",
+        parameters=CURSOR_PARAMETERS,
+        responses=inline_serializer("PlantListPage", {
+            "next": serializers.CharField(allow_null=True),
+            "previous": serializers.CharField(allow_null=True),
+            "results": PlantListSerializer(many=True),
+        }),
+        tags=["plants"],
+    )
     def get(self, request):
-        plants = Plant.objects.filter(status=PlantStatus.APPROVED)
-        return Response(PlantListSerializer(plants, many=True).data)
+        plants = Plant.objects.filter(status=PlantStatus.APPROVED).order_by("common_name", "id")
+        paginator = CursorPagination()
+        paginator.ordering = ("common_name", "id")
+        page = paginator.paginate_queryset(plants, request, view=self)
+        return paginator.get_paginated_response(PlantListSerializer(page, many=True).data)
 
 
 class PlantDetailView(APIView):
@@ -83,7 +98,12 @@ class PlantDetailView(APIView):
 
     permission_classes = [AllowAny]
 
-    @extend_schema(parameters=LAT_LNG_PARAMS, responses=OpenApiTypes.OBJECT, tags=["plants"])
+    @extend_schema(
+        operation_id="plants_detail",
+        parameters=[*LAT_LNG_PARAMS, *CURSOR_PARAMETERS],
+        responses=OpenApiTypes.OBJECT,
+        tags=["plants"],
+    )
     def get(self, request, pk):
         plant = get_object_or_404(Plant.objects.select_related("hero_submission"), pk=pk)
         if not plant.visible_to(request.user):
@@ -117,9 +137,14 @@ class PlantDetailView(APIView):
 class PlantEditCreateView(APIView):
     """Suggest an edit to a plant (F12). Goes into the moderation queue."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsVerified]
 
-    @extend_schema(request=PlantEditCreateSerializer, responses={201: PlantEditCreateSerializer}, tags=["plants"])
+    @extend_schema(
+        operation_id="plants_edit_create",
+        request=PlantEditCreateSerializer,
+        responses={201: PlantEditCreateSerializer},
+        tags=["plants"],
+    )
     def post(self, request, pk):
         plant = get_object_or_404(Plant, pk=pk)
         if not plant.visible_to(request.user):
@@ -128,6 +153,33 @@ class PlantEditCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save(plant=plant, user=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class PlantSubmissionsView(APIView):
+    permission_classes = [AllowAny]
+
+    @extend_schema(
+        operation_id="plants_submissions_list",
+        parameters=CURSOR_PARAMETERS,
+        responses=inline_serializer("PlantSubmissionsPage", {
+            "next": serializers.CharField(allow_null=True),
+            "previous": serializers.CharField(allow_null=True),
+            "results": GallerySubmissionSerializer(many=True),
+        }),
+        tags=["plants"],
+    )
+    def get(self, request, pk):
+        plant = get_object_or_404(Plant, pk=pk, status=PlantStatus.APPROVED)
+        submissions = (
+            plant.submissions.filter(status=SubmissionStatus.APPROVED)
+            .select_related("plant", "user")
+            .order_by("-created_at")
+        )
+        paginator = CursorPagination()
+        page = paginator.paginate_queryset(submissions, request, view=self)
+        return paginator.get_paginated_response(
+            GallerySubmissionSerializer(page, many=True, context={"request": request}).data
+        )
 
 
 class CalendarView(APIView):

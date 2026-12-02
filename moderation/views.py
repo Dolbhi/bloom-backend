@@ -1,7 +1,8 @@
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework.pagination import PageNumberPagination
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
+from core.pagination import CURSOR_PARAMETERS, QueueCursorPagination
+from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -32,8 +33,10 @@ class QueueView(APIView):
     permission_classes = [IsModerator]
 
     @extend_schema(
-        parameters=[OpenApiParameter("type", OpenApiTypes.STR, enum=list(QUEUE_TYPES)),
-                    OpenApiParameter("page", OpenApiTypes.INT)],
+        parameters=[
+            OpenApiParameter("type", OpenApiTypes.STR, enum=list(QUEUE_TYPES)),
+            *CURSOR_PARAMETERS,
+        ],
         responses=OpenApiTypes.OBJECT,
         tags=["moderation"],
     )
@@ -82,7 +85,7 @@ class QueueView(APIView):
             ]
 
         items.sort(key=lambda i: i["queued_at"])
-        paginator = PageNumberPagination()
+        paginator = QueueCursorPagination()
         page = paginator.paginate_queryset(items, request, view=self)
         return paginator.get_paginated_response(page)
 
@@ -188,7 +191,15 @@ class PlantEditDecisionView(APIView):
 class SubmissionReportDismissView(APIView):
     permission_classes = [IsModerator]
 
-    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["moderation"])
+    @extend_schema(
+        request=OpenApiTypes.NONE,
+        responses=inline_serializer("DismissedSubmissionReport", {
+            "id": serializers.UUIDField(),
+            "status": serializers.CharField(),
+            "resolved_at": serializers.DateTimeField(),
+        }),
+        tags=["moderation"],
+    )
     def post(self, request, pk):
         report = get_object_or_404(SubmissionReport, pk=pk)
         resolved = services.dismiss_submission_report(report.pk, request.user)
