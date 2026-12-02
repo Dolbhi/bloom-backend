@@ -84,7 +84,10 @@ class SubmissionReport(models.Model):
 
     class Meta:
         constraints = [
-            models.CheckConstraint(condition=Q(status__in=Status.values), name="submission_report_status_valid"),
+            models.CheckConstraint(
+                condition=Q(status__in=("open", "dismissed", "removed")),
+                name="submission_report_status_valid",
+            ),
             models.UniqueConstraint(
                 fields=["submission", "reporter"],
                 condition=Q(reporter__isnull=False, status="open"),
