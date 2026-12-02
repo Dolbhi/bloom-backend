@@ -140,14 +140,13 @@ class ReviewerStatusTests(APITestCase):
     def test_moderator_can_disable_and_reenable_reviewer(self):
         res = self.set_status(self.moderator, True)
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertFalse(res.data["can_moderate"])
-        self.assertEqual(res.data["reviewer_eligibility"]["reason"], "disabled")
+        self.assertEqual(res.data, {"reviewer_disabled": True})
         self.target.refresh_from_db()
         self.assertTrue(self.target.reviewer_disabled)
 
         res = self.set_status(self.moderator, False)
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertTrue(res.data["can_moderate"])
+        self.assertEqual(res.data, {"reviewer_disabled": False})
         self.target.refresh_from_db()
         self.assertFalse(self.target.reviewer_disabled)
 

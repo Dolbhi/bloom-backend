@@ -206,14 +206,20 @@ class ReviewerStatusView(APIView):
 
     permission_classes = [IsModerator]
 
-    @extend_schema(request=ReviewerStatusSerializer, responses=UserSerializer, tags=["users"])
+    @extend_schema(
+        request=ReviewerStatusSerializer,
+        responses=inline_serializer("ReviewerStatusResponse", {
+            "reviewer_disabled": serializers.BooleanField(),
+        }),
+        tags=["users"],
+    )
     def patch(self, request, pk):
         user = get_object_or_404(User, pk=pk)
         serializer = ReviewerStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user.reviewer_disabled = serializer.validated_data["disabled"]
         user.save(update_fields=["reviewer_disabled"])
-        return Response(UserSerializer(user).data)
+        return Response({"reviewer_disabled": user.reviewer_disabled})
 
 
 class PublicUserView(APIView):
