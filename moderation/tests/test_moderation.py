@@ -216,6 +216,7 @@ class ReportModerationTests(APITestCase):
             self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 404
         )
 
+        self.client.force_authenticate(self.mod)
         repeat = decide(self.client, self.submission, "remove")
         self.assertEqual(repeat.status_code, 409)
 
