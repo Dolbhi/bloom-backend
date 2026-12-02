@@ -22,9 +22,9 @@ class MapPinsTests(APITestCase):
         self.assertEqual(res.status_code, 200, res.data)
         return {p["id"] for p in res.data["results"]}
 
-    def test_only_approved_inside_box(self):
+    def test_only_active_inside_box(self):
         inside = make_submission(plant=self.wattle, status="approved")
-        make_submission(plant=self.wattle, status="pending")
+        make_submission(plant=self.wattle, status="removed")
         outside = make_submission(plant=self.wattle, status="approved", lat=-33.86, lng=151.21)   # Sydney
         self.assertEqual(self.pins(), {inside.id})
         self.assertNotIn(outside.id, self.pins())

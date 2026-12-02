@@ -2,9 +2,8 @@
 Moderation decisions (UF6, UF7) and reputation (F8).
 
 Each decision is ONE database transaction: status change + review row + reputation,
-all or nothing. The status update has `WHERE status='pending'`, so if two moderators press
-a button at the same moment, the second one updates 0 rows and gets a 409 instead of
-double-counting reputation. Takedowns use the same guard against the current approved status.
+all or nothing. Submission takedowns conditionally update approved sightings, so if two
+moderators act at the same time, the second gets a 409 instead of double-counting reputation.
 
 Used by the API views AND the Django Admin actions, so both follow the same rules.
 """
@@ -17,7 +16,7 @@ from django.db.models import F, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from core.choices import DECISION_TO_STATUS, Decision, ModerationStatus, PlantStatus, SubmissionStatus
+from core.choices import DECISION_TO_STATUS, Decision, ModerationStatus, SubmissionStatus
 from core.exceptions import Conflict
 from plants.models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 from submissions.models import Submission, SubmissionReport
@@ -72,17 +71,16 @@ def _check(decision, comment, reviewer, author_id):
 
 def decide_submission(submission_id, reviewer, decision, comment=""):
     submission = Submission.objects.select_related("plant").get(pk=submission_id)
+    if decision != Decision.REMOVE:
+        raise ValidationError({"decision": ["Accepted submissions can only be taken down."]})
     _check(decision, comment, reviewer, submission.user_id)
-    new_status = DECISION_TO_STATUS[decision]
+    new_status = SubmissionStatus.REMOVED
     rules = settings.BLOOM
-    expected_status = (
-        SubmissionStatus.APPROVED if decision == Decision.REMOVE else SubmissionStatus.PENDING
-    )
-    if decision == Decision.REMOVE and submission.status != SubmissionStatus.APPROVED:
+    if submission.status != SubmissionStatus.APPROVED:
         raise Conflict("Only public submissions can be taken down.")
 
     with transaction.atomic():
-        updated = Submission.objects.filter(pk=submission.pk, status=expected_status).update(
+        updated = Submission.objects.filter(pk=submission.pk, status=SubmissionStatus.APPROVED).update(
             status=new_status, updated_at=timezone.now()
         )
         if not updated:
@@ -96,64 +94,44 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
             comment=(comment or "").strip(),
         )
 
-        if decision == Decision.APPROVE:
-            plant = Plant.objects.select_for_update().get(pk=submission.plant_id)
-            fields = []
-            if plant.status == PlantStatus.PENDING:   # first approved sighting makes a new plant public
-                plant.status = PlantStatus.APPROVED
-                fields.append("status")
-            if plant.hero_submission_id is None:      # first approved photo becomes the hero photo
-                plant.hero_submission_id = submission.pk
-                fields.append("hero_submission")
-            if fields:
-                plant.save(update_fields=fields + ["updated_at"])
-        elif decision == Decision.REMOVE:
-            plant = Plant.objects.select_for_update().get(pk=submission.plant_id)
-            if plant.hero_submission_id == submission.pk:
-                replacement = (
-                    Submission.objects.filter(plant=plant, status=SubmissionStatus.APPROVED)
-                    .exclude(pk=submission.pk)
-                    .order_by("created_at")
-                    .first()
-                )
-                plant.hero_submission = replacement
-                plant.save(update_fields=["hero_submission", "updated_at"])
-
-        author_delta = {
-            Decision.APPROVE: (rules["REP_SUBMISSION_APPROVED"], Reason.SUBMISSION_APPROVED),
-            Decision.REJECT: (rules["REP_SUBMISSION_REJECTED"], Reason.SUBMISSION_REJECTED),
-        }.get(decision)
+        plant = Plant.objects.select_for_update().get(pk=submission.plant_id)
+        if plant.hero_submission_id == submission.pk:
+            replacement = (
+                Submission.objects.filter(plant=plant, status=SubmissionStatus.APPROVED)
+                .exclude(pk=submission.pk)
+                .order_by("created_at")
+                .first()
+            )
+            plant.hero_submission = replacement
+            plant.save(update_fields=["hero_submission", "updated_at"])
 
         changes = []
-        if author_delta:
-            changes.append(add_reputation(submission.user_id, *author_delta, review=review, submission=submission))
-        if decision == Decision.REMOVE:
-            approved_delta = (
-                ReputationEvent.objects.filter(
-                    Q(submission=submission) | Q(review__submission=submission),
-                    reason=Reason.SUBMISSION_APPROVED,
-                    user_id=submission.user_id,
-                )
-                .aggregate(total=Sum("delta"))["total"]
-                or 0
+        approved_delta = (
+            ReputationEvent.objects.filter(
+                Q(submission=submission) | Q(review__submission=submission),
+                reason=Reason.SUBMISSION_APPROVED,
+                user_id=submission.user_id,
             )
-            changes.append(
-                add_reputation(
-                    submission.user_id,
-                    -approved_delta,
-                    Reason.SUBMISSION_REMOVED,
-                    review=review,
-                    submission=submission,
-                )
+            .aggregate(total=Sum("delta"))["total"]
+            or 0
+        )
+        changes.append(
+            add_reputation(
+                submission.user_id,
+                -approved_delta,
+                Reason.SUBMISSION_REMOVED,
+                review=review,
+                submission=submission,
             )
-            resolved_at = timezone.now()
-            SubmissionReport.objects.filter(
-                submission=submission, status=SubmissionReport.Status.OPEN
-            ).update(
-                status=SubmissionReport.Status.REMOVED,
-                resolved_by=reviewer,
-                resolved_at=resolved_at,
-            )
+        )
+        resolved_at = timezone.now()
+        SubmissionReport.objects.filter(
+            submission=submission, status=SubmissionReport.Status.OPEN
+        ).update(
+            status=SubmissionReport.Status.REMOVED,
+            resolved_by=reviewer,
+            resolved_at=resolved_at,
+        )
         changes.append(
             add_reputation(
                 reviewer.id, rules["REP_REVIEW_COMPLETED"], Reason.REVIEW_COMPLETED, review

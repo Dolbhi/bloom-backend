@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core import params
-from core.choices import ModerationStatus, SubmissionStatus
+from core.choices import ModerationStatus
 from core.permissions import IsModerator
 from core.storage import photo_url
 from plants.models import PlantEdit
@@ -19,14 +19,15 @@ from .serializers import (
     DecisionSerializer,
     PlantEditDecisionSerializer,
     ReviewHistorySerializer,
+    SubmissionDecisionSerializer,
     contributor_block,
 )
 
-QUEUE_TYPES = ("submission", "plant_edit", "report")
+QUEUE_TYPES = ("plant_edit", "report")
 
 
 class QueueView(APIView):
-    """Pending edits, legacy submissions, and open reports, oldest first; own content is excluded."""
+    """Pending plant edits and open reports, oldest first; own content is excluded."""
 
     permission_classes = [IsModerator]
 
@@ -39,27 +40,6 @@ class QueueView(APIView):
     def get(self, request):
         kind = params.choice(request.query_params, "type", QUEUE_TYPES)
         items = []
-
-        if kind in (None, "submission"):
-            subs = (
-                Submission.objects.filter(status=SubmissionStatus.PENDING)
-                .exclude(user=request.user)
-                .select_related("plant", "user")
-            )
-            items += [
-                {
-                    "type": "submission",
-                    "id": s.id,
-                    "thumbnail_url": photo_url(s.photo_key, request, size="thumbnail"),
-                    "plant_name": s.plant.common_name,
-                    "plant_status": s.plant.status,
-                    "revision": s.revision,
-                    "contributor": contributor_block(s.user),
-                    "created_at": s.created_at,
-                    "queued_at": s.updated_at,   # resubmissions re-enter the queue at their resubmit time
-                }
-                for s in subs
-            ]
 
         if kind in (None, "plant_edit"):
             edits = (
@@ -161,10 +141,10 @@ class SubmissionReviewView(APIView):
 class SubmissionDecisionView(APIView):
     permission_classes = [IsModerator]
 
-    @extend_schema(request=DecisionSerializer, responses=OpenApiTypes.OBJECT, tags=["moderation"])
+    @extend_schema(request=SubmissionDecisionSerializer, responses=OpenApiTypes.OBJECT, tags=["moderation"])
     def post(self, request, pk):
         submission = get_object_or_404(Submission, pk=pk)
-        serializer = DecisionSerializer(data=request.data)
+        serializer = SubmissionDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = services.decide_submission(submission.pk, request.user, **serializer.validated_data)
         return Response(_decision_response("submission", submission.pk, result))

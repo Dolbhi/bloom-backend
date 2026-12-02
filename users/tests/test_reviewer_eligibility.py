@@ -8,12 +8,12 @@ MIN_SUBMISSIONS = RULES["REVIEWER_MIN_SUBMISSIONS"]
 MAX_DECLINED_PERCENT = RULES["REVIEWER_MAX_DECLINED_PERCENT"]
 
 
-def add_submissions(user, approved=0, rejected=0, pending=0, removed=0):
+def add_submissions(user, approved=0, rejected=0, changes_requested=0, removed=0):
     plant = make_plant()
     for status, count in (
         ("approved", approved),
         ("rejected", rejected),
-        ("pending", pending),
+        ("changes_requested", changes_requested),
         ("removed", removed),
     ):
         for _ in range(count):
@@ -36,10 +36,10 @@ class ReviewerEligibilityTests(APITestCase):
         self.assertFalse(user.can_moderate)
         self.assertEqual(user.reviewer_eligibility["reason"], "not_enough_submissions")
 
-    def test_pending_submissions_do_not_count_toward_the_review_history(self):
+    def test_changes_requested_submissions_do_not_count_toward_the_review_history(self):
         user = add_submissions(
             make_user(reputation=RULES["MODERATOR_REPUTATION"]),
-            pending=MIN_SUBMISSIONS,
+            changes_requested=MIN_SUBMISSIONS,
         )
         self.assertFalse(user.can_moderate)
         self.assertEqual(user.reviewer_eligibility["submissions"], 0)

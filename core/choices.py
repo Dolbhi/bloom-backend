@@ -13,7 +13,6 @@ class ModerationStatus(models.TextChoices):
 class SubmissionStatus(models.TextChoices):
     """Sightings are public by default; moderators can remove them after publication."""
 
-    PENDING = "pending"
     APPROVED = "approved"
     CHANGES_REQUESTED = "changes_requested"
     REJECTED = "rejected"

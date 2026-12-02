@@ -176,10 +176,10 @@ class MeTests(APITestCase):
 
 
 class PublicProfileTests(APITestCase):
-    def test_never_shows_email_or_pending(self):
+    def test_never_shows_email_or_removed_sightings(self):
         user = make_user()
         make_submission(user=user, status="approved")
-        make_submission(user=user, status="pending")
+        make_submission(user=user, status="removed")
         res = self.client.get(f"/api/v1/users/{user.id}")
         self.assertEqual(res.status_code, 200)
         self.assertNotIn("email", res.data)

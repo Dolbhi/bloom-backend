@@ -35,7 +35,6 @@ class Submission(models.Model):
         ]
         indexes = [
             models.Index(fields=["plant"], condition=Q(status="approved"), name="submission_plant_approved_idx"),
-            models.Index(fields=["created_at"], condition=Q(status="pending"), name="submission_pending_idx"),
             models.Index(fields=["user", "-created_at"], name="submission_user_idx"),
             models.Index(fields=["bloom_start", "bloom_end"], name="submission_bloom_window_idx"),
             models.Index(fields=["status"], name="submission_status_idx"),

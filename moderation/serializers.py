@@ -16,6 +16,10 @@ class DecisionSerializer(serializers.Serializer):
         return attrs
 
 
+class SubmissionDecisionSerializer(DecisionSerializer):
+    decision = serializers.ChoiceField(choices=[Decision.REMOVE])
+
+
 class PlantEditDecisionSerializer(DecisionSerializer):
     decision = serializers.ChoiceField(
         choices=[Decision.APPROVE, Decision.REQUEST_CHANGES, Decision.REJECT]

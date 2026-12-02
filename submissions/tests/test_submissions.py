@@ -164,9 +164,9 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
 
 
 class VisibilityTests(APITestCase):
-    def test_pending_only_for_owner_and_moderators(self):
+    def test_removed_sighting_only_for_owner_and_moderators(self):
         owner = make_user()
-        s = make_submission(user=owner, status="pending")
+        s = make_submission(user=owner, status="removed")
         url = f"/api/v1/submissions/{s.id}"
         self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_authenticate(make_user())
@@ -200,7 +200,7 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         self.assertEqual(self.owner.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
 
     def test_only_while_changes_requested(self):
-        self.sub.status = "pending"
+        self.sub.status = "approved"
         self.sub.save()
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.patch(self.url, {"description": "x"}).status_code, 409)
@@ -243,9 +243,9 @@ class SubmissionReportTests(APITestCase):
         self.assertEqual(SubmissionReport.objects.count(), 1)
 
     def test_report_only_accepts_public_submissions(self):
-        pending = make_submission(status="pending")
+        removed = make_submission(status="removed")
         res = self.client.post(
-            f"/api/v1/submissions/{pending.id}/reports", {"reason": "Not public."}
+            f"/api/v1/submissions/{removed.id}/reports", {"reason": "Not public."}
         )
         self.assertEqual(res.status_code, 404)
 
