@@ -27,7 +27,7 @@ class UploadTests(TempMediaMixin, APITestCase):
 
     def test_presign_then_put(self):
         res = self.client.post("/api/v1/uploads/presign", {"content_type": "image/jpeg", "size_bytes": 1000})
-        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.status_code, 201, res.data)
         self.assertTrue(res.data["photo_key"].startswith(f"submissions/{self.user.id}/"))
         self.assertEqual(res.data["method"], "PUT")
         put = self.client.generic("PUT", res.data["upload_url"], b"\xff\xd8\xffdata", content_type="image/jpeg")
@@ -86,7 +86,7 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
         plant = Plant.objects.get(pk=res.data["plant"]["id"])
         self.assertEqual(plant.created_by, self.user)
         self.assertEqual(plant.status, "approved")
-        self.assertEqual(plant.hero_submission_id, res.data["id"])
+        self.assertEqual(str(plant.hero_submission_id), res.data["id"])
 
     def test_rejects_non_image_photo(self):
         key = self.put_photo(f"submissions/{self.user.id}/2026/11/bad.jpg", b"not an image")
@@ -162,6 +162,10 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/api/v1/submissions", self.body()).status_code, 401)
 
+    def test_requires_verified_account(self):
+        self.client.force_authenticate(make_user(is_email_verified=False))
+        self.assertEqual(self.client.post("/api/v1/submissions", self.body()).status_code, 403)
+
 
 class VisibilityTests(APITestCase):
     def test_removed_sighting_only_for_owner_and_moderators(self):
@@ -203,7 +207,7 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         self.sub.status = "approved"
         self.sub.save()
         self.client.force_authenticate(self.owner)
-        self.assertEqual(self.client.patch(self.url, {"description": "x"}).status_code, 409)
+        self.assertEqual(self.client.patch(self.url, {"description": "x"}).status_code, 422)
 
     def test_not_owner(self):
         approved = make_submission(status="approved")
@@ -223,7 +227,8 @@ class SubmissionReportTests(APITestCase):
         self.submission = make_submission()
         self.url = f"/api/v1/submissions/{self.submission.id}/reports"
 
-    def test_anonymous_report_is_queued_without_taking_submission_down(self):
+    def test_verified_report_is_queued_without_taking_submission_down(self):
+        self.client.force_authenticate(make_user())
         res = self.client.post(self.url, {"reason": "The photo does not show this plant."})
         self.assertEqual(res.status_code, 201, res.data)
         self.submission.refresh_from_db()
@@ -242,7 +247,26 @@ class SubmissionReportTests(APITestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(SubmissionReport.objects.count(), 1)
 
+    def test_reports_require_verified_account(self):
+        self.assertEqual(
+            self.client.post(self.url, {"reason": "Needs review."}).status_code,
+            401,
+        )
+        self.client.force_authenticate(make_user(is_email_verified=False))
+        self.assertEqual(
+            self.client.post(self.url, {"reason": "Needs review."}).status_code,
+            403,
+        )
+
+    def test_report_throttle_is_twenty_per_hour_per_user(self):
+        self.client.force_authenticate(make_user())
+        payload = {"reason": "Needs review."}
+        responses = [self.client.post(self.url, payload) for _ in range(21)]
+        self.assertTrue(all(response.status_code in (200, 201) for response in responses[:20]))
+        self.assertEqual(responses[20].status_code, 429)
+
     def test_report_only_accepts_public_submissions(self):
+        self.client.force_authenticate(make_user())
         removed = make_submission(status="removed")
         res = self.client.post(
             f"/api/v1/submissions/{removed.id}/reports", {"reason": "Not public."}
@@ -263,5 +287,6 @@ class SubmissionReportTests(APITestCase):
         )
 
     def test_reports_require_a_reason(self):
+        self.client.force_authenticate(make_user())
         self.assertEqual(self.client.post(self.url, {}).status_code, 400)
         self.assertEqual(self.client.post(self.url, {"reason": ""}).status_code, 400)

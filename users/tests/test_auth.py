@@ -77,10 +77,10 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(res.status_code, 200, res.data)
         self.assertIsNotNone(User.objects.get(email="bevan@example.com").last_login)
 
-    def test_wrong_password_is_401(self):
+    def test_wrong_password_is_400(self):
         self.signup()
         res = self.login(password="nope-nope-nope")
-        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.status_code, 400)
 
     def test_inactive_user_cannot_login(self):
         from users.models import User
@@ -88,7 +88,7 @@ class SignupLoginTests(APITestCase):
         self.signup()
         User.objects.filter(email="bevan@example.com").update(is_active=False)
         res = self.login()
-        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.status_code, 400)
         self.assertNotIn("access", res.data)
 
     def test_trailing_slash_also_works(self):
@@ -149,9 +149,9 @@ class MeTests(APITestCase):
         self.client.force_authenticate(user)
         res = self.client.get("/api/v1/users/me")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(len(res.data["submissions"]), 1)
-        self.assertEqual(res.data["submissions"][0]["status"], "approved")
-        self.assertIsNone(res.data["submissions"][0]["latest_review"])
+        self.assertEqual(len(res.data["submissions"]["results"]), 1)
+        self.assertEqual(res.data["submissions"]["results"][0]["status"], "approved")
+        self.assertIsNone(res.data["submissions"]["results"][0]["latest_review"])
 
     def test_change_display_name_only(self):
         user = make_user()
@@ -183,4 +183,4 @@ class PublicProfileTests(APITestCase):
         res = self.client.get(f"/api/v1/users/{user.id}")
         self.assertEqual(res.status_code, 200)
         self.assertNotIn("email", res.data)
-        self.assertEqual(res.data["submissions"]["count"], 1)
+        self.assertEqual(len(res.data["submissions"]["results"]), 1)

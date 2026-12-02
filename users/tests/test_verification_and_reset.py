@@ -82,19 +82,26 @@ class ResendVerificationTests(APITestCase):
     def test_unverified_account_gets_a_new_email(self):
         user = make_user("pending@example.com")
         res = self.client.post("/api/v1/auth/resend-verification", {"email": "PENDING@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [user.email])
 
+    def test_request_is_accepted(self):
+        response = self.client.post(
+            "/api/v1/auth/resend-verification",
+            {"email": "nobody@example.com"},
+        )
+        self.assertEqual(response.status_code, 202)
+
     def test_unknown_account_does_not_leak_state(self):
         res = self.client.post("/api/v1/auth/resend-verification", {"email": "nobody@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 0)
 
     def test_verified_account_does_not_get_another_email(self):
         make_user("verified@example.com", is_email_verified=True)
         res = self.client.post("/api/v1/auth/resend-verification", {"email": "verified@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 0)
 
 
@@ -129,20 +136,27 @@ class PasswordResetRequestTests(APITestCase):
     def test_existing_account_gets_an_email(self):
         user = make_user()
         res = self.client.post("/api/v1/auth/password-reset", {"email": "USER@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [user.email])
         self.assertIn("/reset-password", mail.outbox[0].body)
 
+    def test_request_is_accepted(self):
+        response = self.client.post(
+            "/api/v1/auth/password-reset",
+            {"email": "nobody@example.com"},
+        )
+        self.assertEqual(response.status_code, 202)
+
     def test_unknown_account_does_not_leak_state(self):
         res = self.client.post("/api/v1/auth/password-reset", {"email": "nobody@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 0)
 
     def test_inactive_account_does_not_get_an_email(self):
         make_user("inactive@example.com", is_active=False)
         res = self.client.post("/api/v1/auth/password-reset", {"email": "inactive@example.com"})
-        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 0)
 
 

@@ -100,8 +100,8 @@ class SubmissionDetailSerializer(_SubmissionRead):
 class SubmissionWriteSerializer(serializers.Serializer):
     """POST /submissions (create) and PATCH /submissions/{id} (edit + resubmit, partial)."""
 
-    plant_id = serializers.IntegerField(required=False)
-    new_plant_name = serializers.CharField(required=False, max_length=120)
+    plant_id = serializers.UUIDField(required=False)
+    new_plant_name = serializers.CharField(required=False, max_length=80)
     photo_key = serializers.CharField(max_length=255)
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lng = serializers.FloatField(min_value=-180, max_value=180)

@@ -51,6 +51,7 @@ def image_bytes_for_key(key):
 def make_user(**extra):
     n = next(_n)
     extra.setdefault("display_name", f"User {n}")
+    extra.setdefault("is_email_verified", True)
     return get_user_model().objects.create_user(email=f"user{n}@example.com", password="pw-not-used-1234", **extra)
 
 

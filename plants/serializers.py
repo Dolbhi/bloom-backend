@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from .models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 
-FIELD_LIMITS = {"common_name": 120, "scientific_name": 200, "description": 5000}
+FIELD_LIMITS = {"common_name": 80, "scientific_name": 120, "description": 5000}
 
 
 class PlantSearchSerializer(serializers.ModelSerializer):
@@ -36,8 +36,8 @@ class PlantEditCreateSerializer(serializers.ModelSerializer):
             if not isinstance(val, str):
                 raise serializers.ValidationError(f"{key} must be text.")
             val = val.strip()
-            if key == "common_name" and not val:
-                raise serializers.ValidationError("common_name cannot be empty.")
+            if key == "common_name" and len(val) < 2:
+                raise serializers.ValidationError("common_name must be at least 2 characters.")
             if len(val) > FIELD_LIMITS[key]:
                 raise serializers.ValidationError(f"{key} must be at most {FIELD_LIMITS[key]} characters.")
             cleaned[key] = val
