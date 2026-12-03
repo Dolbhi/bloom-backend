@@ -17,22 +17,34 @@ class PlantListTests(APITestCase):
 
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(
-            res.data,
+            res.data["results"],
             [
                 {
-                    "id": first.id,
+                    "id": str(first.id),
                     "common_name": "Golden Wattle",
                     "scientific_name": "Acacia pycnantha",
                     "description": "Golden flowers",
                 },
                 {
-                    "id": second.id,
+                    "id": str(second.id),
                     "common_name": "Silver Wattle",
                     "scientific_name": "Acacia dealbata",
                     "description": "Silver flowers",
                 },
             ],
         )
+        self.assertIn("next", res.data)
+        self.assertIn("previous", res.data)
+
+    def test_plant_list_cursor_pagination(self):
+        for name in ("A", "B", "C"):
+            make_plant(name)
+        first = self.client.get("/api/v1/plants", {"limit": 2})
+        self.assertEqual(len(first.data["results"]), 2)
+        self.assertIsNotNone(first.data["next"])
+        second = self.client.get(first.data["next"])
+        self.assertEqual(len(second.data["results"]), 1)
+
 
 
 class SearchTests(APITestCase):
@@ -47,9 +59,9 @@ class SearchTests(APITestCase):
         return [p["id"] for p in res.data]
 
     def test_prefix_and_fuzzy(self):
-        self.assertEqual(set(self.search("wat")), {self.golden.id, self.silver.id})
-        self.assertIn(self.golden.id, self.search("wattel"))      # typo still matches
-        self.assertIn(self.golden.id, self.search("pycnantha"))   # scientific name
+        self.assertEqual(set(self.search("wat")), {str(self.golden.id), str(self.silver.id)})
+        self.assertIn(str(self.golden.id), self.search("wattel"))      # typo still matches
+        self.assertIn(str(self.golden.id), self.search("pycnantha"))   # scientific name
 
     def test_too_short(self):
         self.assertEqual(self.client.get("/api/v1/plants/search", {"q": "w"}).status_code, 400)
@@ -57,11 +69,11 @@ class SearchTests(APITestCase):
     def test_pending_plants_only_for_creator(self):
         creator = make_user()
         pending = make_plant("Wattle-ish thing", status="pending", created_by=creator)
-        self.assertNotIn(pending.id, self.search("wattle"))
+        self.assertNotIn(str(pending.id), self.search("wattle"))
         self.client.force_authenticate(creator)
         results = self.search("wattle")
-        self.assertIn(pending.id, results)
-        self.assertEqual(results[-1], pending.id)   # approved first
+        self.assertIn(str(pending.id), results)
+        self.assertEqual(results[-1], str(pending.id))   # approved first
 
 
 class DetailTests(APITestCase):
@@ -77,8 +89,22 @@ class DetailTests(APITestCase):
         self.assertEqual(res.data["prediction"]["bloom_status"], "blooming_now")
         self.assertIn("within 50 km", res.data["prediction"]["summary"])
         self.assertEqual(len(res.data["locations"]), 3)
-        self.assertEqual(res.data["submissions"]["count"], 3)
+        self.assertEqual(len(res.data["submissions"]["results"]), 3)
         self.assertIsNotNone(res.data["hero_photo_url"])
+
+    def test_standalone_plant_submissions_are_cursor_paginated(self):
+        plant = make_plant()
+        submissions = [make_submission(plant=plant) for _ in range(3)]
+        first = self.client.get(f"/api/v1/plants/{plant.id}/submissions", {"limit": 2})
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(len(first.data["results"]), 2)
+        self.assertIsNotNone(first.data["next"])
+        second = self.client.get(first.data["next"])
+        self.assertEqual(len(second.data["results"]), 1)
+        self.assertEqual(
+            {item["id"] for item in first.data["results"] + second.data["results"]},
+            {str(submission.id) for submission in submissions},
+        )
 
     def test_no_sightings_means_null_prediction(self):
         plant = make_plant()
@@ -110,10 +136,19 @@ class SuggestEditTests(APITestCase):
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(PlantEdit.objects.get().status, "pending")
 
+    def test_edit_fields_observe_contract_length_limits(self):
+        plant = make_plant()
+        self.client.force_authenticate(make_user())
+        too_long = self.client.post(
+            f"/api/v1/plants/{plant.id}/edits",
+            {"proposed_changes": {"common_name": "x" * 81}},
+        )
+        self.assertEqual(too_long.status_code, 400)
+
     def test_rejects_unknown_or_empty(self):
         plant = make_plant()
         self.client.force_authenticate(make_user())
-        for changes in ({}, {"status": "approved"}, {"common_name": ""}):
+        for changes in ({}, {"status": "approved"}, {"common_name": ""}, {"common_name": "A"}):
             res = self.client.post(f"/api/v1/plants/{plant.id}/edits", {"proposed_changes": changes})
             self.assertEqual(res.status_code, 400, changes)
 

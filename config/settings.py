@@ -216,19 +216,19 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",   # lets you click around /api/docs after admin login
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticatedOrReadOnly"],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "DEFAULT_PAGINATION_CLASS": "core.pagination.CursorPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_THROTTLE_RATES": {
         "auth": os.environ.get("AUTH_THROTTLE_RATE", "20/min"),
-        "submission_reports": os.environ.get("SUBMISSION_REPORT_THROTTLE_RATE", "10/hour"),
+        "submission_reports": os.environ.get("SUBMISSION_REPORT_THROTTLE_RATE", "20/hour"),
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=env_int("JWT_ACCESS_MINUTES", 15)),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=env_int("JWT_REFRESH_DAYS", 7)),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=env_int("JWT_REFRESH_DAYS", 30)),
     "UPDATE_LAST_LOGIN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
     # Each refresh returns a new refresh token and blacklists the old one, so a stolen
@@ -240,12 +240,14 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "1.0.0",
+    "VERSION": "0.2.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
         "ModerationStatusEnum": "core.choices.ModerationStatus",
         "PlantStatusEnum": "core.choices.PlantStatus",
+        "SubmissionStatusEnum": "core.choices.SubmissionStatus",
+        "SubmissionReportStatusEnum": "submissions.models.SubmissionReport.Status",
     },
 }
 

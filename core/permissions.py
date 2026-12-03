@@ -11,5 +11,13 @@ class IsModerator(BasePermission):
         return bool(user and user.is_authenticated and user.can_moderate)
 
 
+class IsVerified(BasePermission):
+    message = "A verified account is required to perform this action."
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_email_verified)
+
+
 def is_moderator(user):
     return bool(user and user.is_authenticated and user.can_moderate)

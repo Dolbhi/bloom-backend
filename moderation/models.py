@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
@@ -8,6 +10,7 @@ from core.choices import Decision
 class Review(models.Model):
     """One moderator decision. History: never edited, so no updated_at."""
 
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.RESTRICT, related_name="reviews_written")
     submission = models.ForeignKey(
         "submissions.Submission", null=True, blank=True, on_delete=models.CASCADE, related_name="reviews"
@@ -66,6 +69,7 @@ class ReputationEvent(models.Model):
 
     Reason = ReputationReason
 
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reputation_events")
     delta = models.IntegerField()
     reason = models.CharField(max_length=30, choices=Reason.choices)

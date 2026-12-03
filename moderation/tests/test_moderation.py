@@ -70,6 +70,24 @@ class QueueTests(APITestCase):
         )
         self.assertEqual(self.client.get("/api/v1/moderation/queue", {"type": "submission"}).status_code, 400)
 
+    def test_queue_cursor_paginates_mixed_records(self):
+        moderator = make_moderator()
+        for name in ("First", "Second"):
+            PlantEdit.objects.create(
+                plant=make_plant(name),
+                user=make_user(),
+                proposed_changes={"description": name},
+            )
+        self.client.force_authenticate(moderator)
+        first = self.client.get("/api/v1/moderation/queue", {"limit": 1})
+        self.assertEqual(len(first.data["results"]), 1)
+        self.assertIsNotNone(first.data["next"])
+        second = self.client.get(first.data["next"])
+        self.assertEqual(len(second.data["results"]), 1)
+        self.assertNotEqual(first.data["results"][0]["id"], second.data["results"][0]["id"])
+        previous = self.client.get(second.data["previous"])
+        self.assertEqual(previous.data["results"][0]["id"], first.data["results"][0]["id"])
+
     def test_low_reputation_flag(self):
         PlantEdit.objects.create(
             plant=make_plant(),
@@ -112,11 +130,11 @@ class DecisionTests(APITestCase):
         self.assertEqual(review.decision, "remove")
         self.assertEqual(review.comment, "Confirmed by report.")
 
-    def test_second_decision_is_409_and_no_double_reputation(self):
+    def test_second_decision_is_422_and_no_double_reputation(self):
         decide(self.client, self.sub, "remove")
         other_mod = make_moderator()
         self.client.force_authenticate(other_mod)
-        self.assertEqual(decide(self.client, self.sub, "remove").status_code, 409)
+        self.assertEqual(decide(self.client, self.sub, "remove").status_code, 422)
         self.assertEqual(self.rep(self.author), 0)
         self.assertEqual(self.rep(other_mod), 0)
         self.assertEqual(Review.objects.count(), 1)
@@ -134,7 +152,7 @@ class DecisionTests(APITestCase):
         decide(self.client, self.sub, "remove", "Photo is misleading")
         self.client.force_authenticate(self.author)
         me = self.client.get("/api/v1/users/me").data
-        self.assertEqual(me["submissions"][0]["latest_review"]["comment"], "Photo is misleading")
+        self.assertEqual(me["submissions"]["results"][0]["latest_review"]["comment"], "Photo is misleading")
 
     def test_rebuild_matches_cached_scores(self):
         decide(self.client, self.sub, "remove")
@@ -148,6 +166,7 @@ class ReportModerationTests(APITestCase):
         self.mod = make_moderator()
         self.author = make_user()
         self.submission = make_submission(user=self.author)
+        self.client.force_authenticate(make_user())
         report_response = self.client.post(
             f"/api/v1/submissions/{self.submission.id}/reports",
             {"reason": "The photo is unrelated to the plant."},
@@ -196,7 +215,7 @@ class ReportModerationTests(APITestCase):
 
         self.client.force_authenticate(self.mod)
         repeat = decide(self.client, self.submission, "remove")
-        self.assertEqual(repeat.status_code, 409)
+        self.assertEqual(repeat.status_code, 422)
 
     def test_own_submission_report_cannot_be_dismissed(self):
         own_mod = make_moderator()

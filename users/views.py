@@ -4,7 +4,7 @@ from django.contrib.auth.models import update_last_login
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -14,6 +14,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.choices import PlantStatus, SubmissionStatus
 from core.permissions import IsModerator
+from core.pagination import CURSOR_PARAMETERS
 from core.serializers import paginate_nested
 from submissions.models import Submission
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
@@ -63,7 +64,7 @@ class LoginView(APIView):
     throttle_scope = "auth"
 
     def get_authenticate_header(self, request):
-        # With no authentication classes DRF would turn a 401 into a 403; bad credentials must stay 401.
+        # Preserve the API's validation-error response for bad credentials.
         return 'Bearer realm="api"'
 
     @extend_schema(request=LoginSerializer, responses={200: AuthResponseSerializer}, tags=["auth"])
@@ -73,7 +74,7 @@ class LoginView(APIView):
         user = authenticate(request, email=serializer.validated_data["email"], password=serializer.validated_data["password"])
         if user is None:
             # Same message for wrong email and wrong password, so nobody can probe which emails exist
-            raise AuthenticationFailed("Email or password is incorrect.")
+            raise ValidationError({"non_field_errors": ["Email or password is incorrect."]})
         if settings.BLOOM["REQUIRE_EMAIL_VERIFICATION"] and not user.is_email_verified:
             raise PermissionDenied("Please verify your email address before logging in.")
         update_last_login(None, user)
@@ -121,7 +122,7 @@ class ResendVerificationView(APIView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth"
 
-    @extend_schema(request=ResendVerificationSerializer, responses={200: None}, tags=["auth"])
+    @extend_schema(request=ResendVerificationSerializer, responses={202: None}, tags=["auth"])
     def post(self, request):
         serializer = ResendVerificationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -129,7 +130,10 @@ class ResendVerificationView(APIView):
         if user is not None and user.is_active and not user.is_email_verified:
             send_verification_email(user)
         # Same response either way so the endpoint can't be used to probe which emails exist.
-        return Response({"message": "If an unverified account exists for this address, a verification email has been sent."})
+        return Response(
+            {"message": "If an unverified account exists for this address, a verification email has been sent."},
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class PasswordResetRequestView(APIView):
@@ -138,7 +142,7 @@ class PasswordResetRequestView(APIView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth"
 
-    @extend_schema(request=PasswordResetRequestSerializer, responses={200: None}, tags=["auth"])
+    @extend_schema(request=PasswordResetRequestSerializer, responses={202: None}, tags=["auth"])
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -146,7 +150,10 @@ class PasswordResetRequestView(APIView):
         if user is not None and user.is_active:
             send_password_reset_email(user)
         # Same response either way so the endpoint can't be used to probe which emails exist.
-        return Response({"message": "If an account exists for this address, a password reset email has been sent."})
+        return Response(
+            {"message": "If an account exists for this address, a password reset email has been sent."},
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class PasswordResetConfirmView(APIView):
@@ -175,18 +182,25 @@ class MeView(APIView):
         submissions = with_latest_review(
             Submission.objects.filter(user=request.user).select_related("plant").order_by("-created_at")
         )
-        data["submissions"] = MySubmissionSerializer(submissions, many=True, context={"request": request}).data
+        data["submissions"] = paginate_nested(
+            request, submissions, MySubmissionSerializer, {"request": request}
+        )
         return data
 
     @extend_schema(
+        parameters=CURSOR_PARAMETERS,
         responses=inline_serializer("Me", {
-            "id": serializers.IntegerField(), "email": serializers.EmailField(),
+            "id": serializers.UUIDField(), "email": serializers.EmailField(),
             "display_name": serializers.CharField(), "reputation": serializers.IntegerField(),
             "role": serializers.CharField(), "is_email_verified": serializers.BooleanField(),
             "can_moderate": serializers.BooleanField(),
             "reviewer_disabled": serializers.BooleanField(),
             "reviewer_eligibility": ReviewerEligibilitySerializer(),
-            "submissions": MySubmissionSerializer(many=True),
+            "submissions": inline_serializer("MySubmissionsPage", {
+                "next": serializers.CharField(allow_null=True),
+                "previous": serializers.CharField(allow_null=True),
+                "results": MySubmissionSerializer(many=True),
+            }),
         }),
         tags=["users"],
     )
@@ -226,11 +240,12 @@ class PublicUserView(APIView):
     permission_classes = [AllowAny]
 
     @extend_schema(
+        parameters=CURSOR_PARAMETERS,
         responses=inline_serializer("PublicProfile", {
-            "id": serializers.IntegerField(), "display_name": serializers.CharField(),
+            "id": serializers.UUIDField(), "display_name": serializers.CharField(),
             "reputation": serializers.IntegerField(), "date_joined": serializers.DateTimeField(),
             "submissions": inline_serializer("PublicProfileSubmissions", {
-                "count": serializers.IntegerField(), "next": serializers.CharField(allow_null=True),
+                "next": serializers.CharField(allow_null=True),
                 "previous": serializers.CharField(allow_null=True),
                 "results": GallerySubmissionSerializer(many=True),
             }),

@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.contrib.gis.db import models as gis
 from django.contrib.postgres.indexes import GistIndex
@@ -13,6 +15,7 @@ MAX_WINDOW_DAYS = 366
 class Submission(models.Model):
     """One sighting: photo + place + bloom window. Public unless taken down."""
 
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="submissions")
     plant = models.ForeignKey("plants.Plant", on_delete=models.RESTRICT, related_name="submissions")
     # ⚠️ Longitude first: Point(lng, lat). geography=True -> distances in metres.
@@ -60,6 +63,8 @@ class Submission(models.Model):
 
 
 class SubmissionReport(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
     class Status(models.TextChoices):
         OPEN = "open"
         DISMISSED = "dismissed"

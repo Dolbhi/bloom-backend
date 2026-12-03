@@ -4,6 +4,8 @@ Custom user model, created on day one.
 Swapping the user model after the first migration is painful, so it exists now even
 though it only adds a few fields. Login is by email; there is no username.
 """
+import uuid
+
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
@@ -39,6 +41,8 @@ class UserManager(BaseUserManager):
 
 
 class User(AbstractUser):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
     class Role(models.TextChoices):
         USER = "user"
         MODERATOR = "moderator"

@@ -1,9 +1,11 @@
 """Small nested serializers reused across apps (kept here to avoid circular imports)."""
 from rest_framework import serializers
 
+from .pagination import CursorPagination
+
 
 class PlantMiniSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.UUIDField()
     common_name = serializers.CharField()
 
 
@@ -12,7 +14,7 @@ class PlantMiniStatusSerializer(PlantMiniSerializer):
 
 
 class ContributorSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.UUIDField()
     display_name = serializers.CharField(source="public_name")
 
 
@@ -28,13 +30,10 @@ class ReviewMiniSerializer(serializers.Serializer):
 
 def paginate_nested(request, queryset, serializer_class, context):
     """Paginated block inside a bigger response, e.g. the gallery inside plant details."""
-    from rest_framework.pagination import PageNumberPagination
-
-    paginator = PageNumberPagination()
+    paginator = CursorPagination()
     page = paginator.paginate_queryset(queryset, request)
     data = serializer_class(page, many=True, context=context).data
     return {
-        "count": paginator.page.paginator.count,
         "next": paginator.get_next_link(),
         "previous": paginator.get_previous_link(),
         "results": data,

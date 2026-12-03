@@ -2,8 +2,8 @@
 Moderation decisions (UF6, UF7) and reputation (F8).
 
 Each decision is ONE database transaction: status change + review row + reputation,
-all or nothing. Submission takedowns conditionally update approved sightings, so if two
-moderators act at the same time, the second gets a 409 instead of double-counting reputation.
+all or nothing. A stale transition returns 422; a concurrent race returns 409 rather
+than double-counting reputation.
 
 Used by the API views AND the Django Admin actions, so both follow the same rules.
 """
@@ -17,7 +17,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from core.choices import DECISION_TO_STATUS, Decision, ModerationStatus, SubmissionStatus
-from core.exceptions import Conflict
+from core.exceptions import Conflict, UnprocessableEntity
 from plants.models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 from submissions.models import Submission, SubmissionReport
 
@@ -77,7 +77,7 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
     new_status = SubmissionStatus.REMOVED
     rules = settings.BLOOM
     if submission.status != SubmissionStatus.APPROVED:
-        raise Conflict("Only public submissions can be taken down.")
+        raise UnprocessableEntity("Only public submissions can be taken down.")
 
     with transaction.atomic():
         updated = Submission.objects.filter(pk=submission.pk, status=SubmissionStatus.APPROVED).update(
@@ -154,7 +154,7 @@ def decide_plant_edit(edit_id, reviewer, decision, comment=""):
             status=new_status, updated_at=timezone.now()
         )
         if not updated:
-            raise Conflict("This plant edit has already been decided.")
+            raise UnprocessableEntity("This plant edit has already been decided.")
 
         if decision == Decision.APPROVE:
             plant = Plant.objects.select_for_update().get(pk=edit.plant_id)

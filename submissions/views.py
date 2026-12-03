@@ -21,8 +21,9 @@ from rest_framework.views import APIView
 
 from core import bloom, params
 from core.choices import PlantStatus, SubmissionStatus
-from core.exceptions import Conflict
+from core.exceptions import UnprocessableEntity
 from core.images import VARIANT_ORIGINAL, VARIANT_SIZES, resize_photo, variant_key
+from core.permissions import IsVerified
 from core.storage import LocalStorage, get_storage, key_belongs_to, new_photo_key, photo_url
 
 from .models import Submission, SubmissionReport
@@ -43,7 +44,7 @@ from .serializers import (
 class PresignView(APIView):
     """Step 1 of submitting: get a short-lived URL, then PUT the photo bytes straight to it."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsVerified]
 
     @extend_schema(request=PresignRequestSerializer, responses=PresignResponseSerializer, tags=["submissions"])
     def post(self, request):
@@ -57,7 +58,7 @@ class PresignView(APIView):
             "expires_in": settings.PHOTO_UPLOAD_EXPIRES,
             "method": "PUT",
             "headers": {"Content-Type": content_type},
-        })
+        }, status=status.HTTP_201_CREATED)
 
 
 @csrf_exempt
@@ -149,7 +150,7 @@ class PhotoView(APIView):
 # --- Submissions (F6, F11) --------------------------------------------------
 
 class SubmissionCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsVerified]
 
     @extend_schema(request=SubmissionWriteSerializer, responses={201: SubmissionCreatedSerializer}, tags=["submissions"])
     def post(self, request):
@@ -160,7 +161,7 @@ class SubmissionCreateView(APIView):
 
 
 class SubmissionReportCreateView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsVerified]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "submission_reports"
 
@@ -172,7 +173,6 @@ class SubmissionReportCreateView(APIView):
     def post(self, request, pk):
         serializer = SubmissionReportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        reporter = request.user if request.user.is_authenticated else None
         with transaction.atomic():
             submission = get_object_or_404(
                 Submission.objects.select_for_update().select_related("plant"),
@@ -180,18 +180,12 @@ class SubmissionReportCreateView(APIView):
                 status=SubmissionStatus.APPROVED,
                 plant__status=PlantStatus.APPROVED,
             )
-            if reporter is None:
-                report = SubmissionReport.objects.create(
-                    submission=submission, reason=serializer.validated_data["reason"]
-                )
-                created = True
-            else:
-                report, created = SubmissionReport.objects.get_or_create(
-                    submission=submission,
-                    reporter=reporter,
-                    status=SubmissionReport.Status.OPEN,
-                    defaults={"reason": serializer.validated_data["reason"]},
-                )
+            report, created = SubmissionReport.objects.get_or_create(
+                submission=submission,
+                reporter=request.user,
+                status=SubmissionReport.Status.OPEN,
+                defaults={"reason": serializer.validated_data["reason"]},
+            )
         return Response(
             SubmissionReportSerializer(report).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
@@ -200,7 +194,7 @@ class SubmissionReportCreateView(APIView):
 
 class SubmissionDetailView(APIView):
     def get_permissions(self):
-        return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
+        return [AllowAny()] if self.request.method == "GET" else [IsVerified()]
 
     @extend_schema(responses=SubmissionDetailSerializer, tags=["submissions"])
     def get(self, request, pk):
@@ -221,7 +215,7 @@ class SubmissionDetailView(APIView):
                     raise Http404
                 raise PermissionDenied("Only the owner can edit this submission.")
             if submission.status != SubmissionStatus.CHANGES_REQUESTED:
-                raise Conflict("Only submissions with changes requested can be edited.")
+                raise UnprocessableEntity("Only submissions with changes requested can be edited.")
             serializer = SubmissionWriteSerializer(
                 submission, data=request.data, partial=True, context={"request": request}
             )
@@ -240,7 +234,7 @@ class MapPinsView(APIView):
     @extend_schema(
         parameters=[
             OpenApiParameter("bbox", OpenApiTypes.STR, required=True, description="minLng,minLat,maxLng,maxLat"),
-            OpenApiParameter("plant", OpenApiTypes.INT),
+            OpenApiParameter("plant", OpenApiTypes.UUID),
             OpenApiParameter("blooming_now", OpenApiTypes.BOOL),
             OpenApiParameter("season", OpenApiTypes.STR, enum=list(bloom.SEASONS)),
             OpenApiParameter("near", OpenApiTypes.STR, description="lat,lng (use with radius_km)"),
@@ -260,7 +254,7 @@ class MapPinsView(APIView):
             plant__status=PlantStatus.APPROVED,
             location__intersects=box,
         )
-        plant_id = params.positive_int(qp, "plant")
+        plant_id = params.uuid_value(qp, "plant")
         if plant_id:
             qs = qs.filter(plant_id=plant_id)
 
