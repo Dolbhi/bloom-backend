@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.2.0
+**Contract version:** 0.2.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -42,7 +42,12 @@ review_decision:    approve | request_changes | reject | remove
 user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
 hemisphere:         northern | southern
+growth_habit:       tree | shrub | herb | grass | climber | fern | palm
+photo_source:       inaturalist
+photo_license:      cc0 | cc-by | cc-by-sa | cc-by-nd | cc-by-nc | cc-by-nc-sa | cc-by-nc-nd
 ```
+
+`grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4).
 
 Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
 
@@ -377,13 +382,14 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
   "bloom_end": "2026-09-30",
   "description": "Bright yellow ball-shaped flowers on a small tree.",
   "contributor": { "id": "...", "display_name": "Jane" },
+  "photo_credit": null,
   "latest_review": null,
   "created_at": "2026-11-30T04:15:00Z",
   "updated_at": "2026-11-30T04:15:00Z"
 }
 ```
 
-`latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -418,8 +424,12 @@ Response `200`:
   "common_name": "Golden Wattle",
   "scientific_name": "Acacia pycnantha",
   "description": "Plant description.",
+  "family": "Fabaceae",
+  "growth_habit": "tree",
+  "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+  "hero_photo_credit": null,
   "prediction": {
     "start": "08-01",
     "end": "09-30",
@@ -436,7 +446,9 @@ Response `200`:
 }
 ```
 
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
+
+`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -457,6 +469,7 @@ Response (cursor-paginated):
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
+      "photo_credit": null,
       "created_at": "2026-02-10T00:00:00Z"
     }
   ]
@@ -465,6 +478,28 @@ Response (cursor-paginated):
 
 ### 5.3 Confirmations (post-launch, roadmap)
 `POST /plants/{id}/confirmations/` — Owner: BE. Auth: verified user. Request: `{ "observed_at": "2026-11-28", "latitude": -37.8, "longitude": 144.9 }`. Response `201`. Rate limit: 1 per plant per user per day.
+
+### 5.4 Imported data and credits
+
+Plants and sightings are partly filled from external sources by backend management commands (no API route). Imported sightings look like any other approved submission; their `contributor` is the import account (`display_name` `"iNaturalist"`).
+
+An imported photo carries a `photo_credit`:
+
+```json
+{
+  "attribution": "(c) Jane Doe, some rights reserved (CC BY)",
+  "license": "cc-by",
+  "source": "inaturalist",
+  "source_url": "https://www.inaturalist.org/observations/123456"
+}
+```
+
+`source_url` may be `null`. **FE must show `attribution` wherever an imported photo is shown full size** (plant hero photo, submission detail), and should link to `source_url`; the licences require it. Thumbnails in lists may omit it.
+
+The app's About/Credits screen must also credit the data sources:
+- iNaturalist (sightings and photos), https://www.inaturalist.org
+- Atlas of Living Australia (plant names), https://www.ala.org.au
+- AusTraits (plant type and flowering months, CC-BY 4.0): Falster, Gallagher et al. (2021) *AusTraits, a curated plant trait database for the Australian flora*, Scientific Data 8: 254. https://doi.org/10.5281/zenodo.24543275
 
 ---
 
@@ -537,11 +572,16 @@ Response `200`:
       "id": "...",
       "common_name": "Golden Wattle",
       "scientific_name": "Acacia pycnantha",
-      "description": "Plant description."
+      "description": "Plant description.",
+      "family": "Fabaceae",
+      "growth_habit": "tree",
+      "flowering_months": ["07", "08", "09", "10", "11"]
     }
   ]
 }
 ```
+
+`family`, `growth_habit` and `flowering_months` are described in 5.1.
 
 Plant filters (`q`, bloom, distance/radius, allergen, and pending status) are unimplemented. Allergen level are not returned.
 
@@ -705,3 +745,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 |---|---|---|
 | 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
+| 0.2.1 | 2026-12-04 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |

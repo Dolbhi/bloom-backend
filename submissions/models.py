@@ -6,7 +6,7 @@ from django.contrib.postgres.indexes import GistIndex
 from django.db import models
 from django.db.models import F, Q
 
-from core.choices import PlantStatus, SubmissionStatus
+from core.choices import PlantStatus, SubmissionSource, SubmissionStatus
 from core.permissions import is_moderator
 
 MAX_WINDOW_DAYS = 366
@@ -27,11 +27,22 @@ class Submission(models.Model):
     photo_key = models.CharField(max_length=255)
     status = models.CharField(max_length=20, choices=SubmissionStatus.choices, default=SubmissionStatus.APPROVED)
     revision = models.PositiveIntegerField(default=1)
+    # Imported sightings (e.g. from iNaturalist) keep their origin, ID and photo credit.
+    # The photo licence usually requires showing photo_attribution wherever the photo appears.
+    source = models.CharField(max_length=20, choices=SubmissionSource.choices, default=SubmissionSource.USER)
+    source_id = models.CharField(max_length=64, null=True, blank=True)
+    source_url = models.URLField(max_length=255, blank=True, default="")
+    photo_license = models.CharField(max_length=20, blank=True, default="")
+    photo_attribution = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
+            models.UniqueConstraint(
+                fields=["source", "source_id"], condition=Q(source_id__isnull=False), name="submission_source_id_uq"
+            ),
+            models.CheckConstraint(condition=Q(source__in=SubmissionSource.values), name="submission_source_valid"),
             models.CheckConstraint(condition=Q(bloom_end__gte=F("bloom_start")), name="bloom_window_order"),
             models.CheckConstraint(condition=Q(status__in=SubmissionStatus.values), name="submission_status_valid"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="submission_revision_positive"),
@@ -54,6 +65,18 @@ class Submission(models.Model):
     @property
     def lng(self):
         return self.location.x
+
+    @property
+    def photo_credit(self):
+        """Credit for an imported photo, or None for a user's own upload."""
+        if self.source == SubmissionSource.USER:
+            return None
+        return {
+            "attribution": self.photo_attribution,
+            "license": self.photo_license,
+            "source": self.source,
+            "source_url": self.source_url or None,
+        }
 
     def visible_to(self, user):
         """Approved sightings on public plants are public; other records are restricted."""

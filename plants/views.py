@@ -23,7 +23,7 @@ from submissions.serializers import GallerySubmissionSerializer
 
 from .models import Plant
 from .prediction import predict_for_plant, predict_nearby, public
-from .serializers import PlantEditCreateSerializer, PlantListSerializer, PlantSearchSerializer
+from .serializers import PlantEditCreateSerializer, PlantListSerializer, PlantSearchSerializer, months_out
 
 SEARCH_LIMIT = 10
 MIN_SIMILARITY = 0.3
@@ -126,8 +126,12 @@ class PlantDetailView(APIView):
             "common_name": plant.common_name,
             "scientific_name": plant.scientific_name,
             "description": plant.description,
+            "family": plant.family,
+            "growth_habit": plant.growth_habit,
+            "flowering_months": months_out(plant.flowering_months),
             "status": plant.status,
             "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
+            "hero_photo_credit": hero.photo_credit if hero else None,
             "prediction": public(predict_for_plant(plant.id, lat, lng)),
             "locations": locations,
             "submissions": paginate_nested(request, gallery, GallerySubmissionSerializer, {"request": request}),

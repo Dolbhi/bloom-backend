@@ -29,12 +29,14 @@ def take_down(modeladmin, request, queryset):
 
 @admin.register(Submission)
 class SubmissionAdmin(GISModelAdmin):
-    list_display = ("id", "thumb", "plant", "user", "status", "revision", "bloom_start", "bloom_end", "created_at")
-    list_filter = ("status",)
-    search_fields = ("plant__common_name", "user__email", "description")
+    list_display = ("id", "thumb", "plant", "user", "status", "source", "revision", "bloom_start", "bloom_end",
+                    "created_at")
+    list_filter = ("status", "source")
+    search_fields = ("plant__common_name", "user__email", "description", "source_id")
     list_select_related = ("plant", "user")
     autocomplete_fields = ("plant", "user")
-    readonly_fields = ("photo", "status", "revision", "created_at", "updated_at")
+    readonly_fields = ("photo", "status", "revision", "source", "source_id", "source_url", "photo_license",
+                       "photo_attribution", "created_at", "updated_at")
     actions = [take_down]
     ordering = ("-created_at",)
 

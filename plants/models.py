@@ -1,13 +1,14 @@
 import uuid
 
 from django.conf import settings
+from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from core.choices import ModerationStatus, PlantStatus, SubmissionStatus
+from core.choices import GrowthHabit, ModerationStatus, PlantStatus, SubmissionStatus
 
 # Fields a plant edit (F12) is allowed to change
 EDITABLE_PLANT_FIELDS = ("common_name", "scientific_name", "description")
@@ -20,6 +21,14 @@ class Plant(models.Model):
     common_name = models.CharField(max_length=80)           # not unique: several plants share common names
     scientific_name = models.CharField(max_length=120, null=True, blank=True)
     description = models.TextField(blank=True, default="")
+    # Filled by the import commands (import_plants, import_austraits); users can't edit these
+    family = models.CharField(max_length=80, blank=True, default="")
+    growth_habit = models.CharField(max_length=10, choices=GrowthHabit.choices, null=True, blank=True)
+    # Months the species usually flowers, 1-12, in calendar order. Australian sources already use local months.
+    flowering_months = ArrayField(models.PositiveSmallIntegerField(), default=list, blank=True)
+    # External IDs, so re-running an import updates the same row instead of adding a duplicate
+    ala_guid = models.CharField(max_length=255, null=True, blank=True, unique=True)   # ALA taxonConceptID (APC)
+    inat_taxon_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     status = models.CharField(max_length=10, choices=PlantStatus.choices, default=PlantStatus.APPROVED)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="plants_created"
@@ -39,6 +48,14 @@ class Plant(models.Model):
                 name="plant_scientific_name_lower_uq",
             ),
             models.CheckConstraint(condition=Q(status__in=PlantStatus.values), name="plant_status_valid"),
+            models.CheckConstraint(
+                condition=Q(growth_habit__isnull=True) | Q(growth_habit__in=GrowthHabit.values),
+                name="plant_growth_habit_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(flowering_months__contained_by=list(range(1, 13))),
+                name="plant_flowering_months_valid",
+            ),
         ]
         indexes = [
             # Trigram indexes for fuzzy autocomplete (needs the pg_trgm extension, added in migration 0001)
