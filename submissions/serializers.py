@@ -12,16 +12,17 @@ from core.serializers import ContributorSerializer, PlantMiniSerializer, PlantMi
 from core.storage import content_type_for_key, get_storage, key_belongs_to, photo_url
 from moderation.models import ReputationEvent, Review
 from moderation.services import add_reputation
-from plants.matching import find_existing_plant
 from plants.models import Plant
 
-from .models import MAX_WINDOW_DAYS, Submission, SubmissionReport
+from .matching import find_group_submission
+from .models import MAX_WINDOW_DAYS, Submission, SubmissionPhoto, SubmissionReport
 
 
 def with_latest_review(queryset):
     """Prefetch reviews newest-first so `latest_review` doesn't cost one query per row."""
     return queryset.prefetch_related(
-        Prefetch("reviews", queryset=Review.objects.order_by("-created_at"), to_attr="ordered_reviews")
+        Prefetch("reviews", queryset=Review.objects.order_by("-created_at"), to_attr="ordered_reviews"),
+        Prefetch("photos", queryset=SubmissionPhoto.objects.order_by("position", "created_at"), to_attr="ordered_photos"),
     )
 
 
@@ -34,7 +35,38 @@ def latest_review_of(submission):
 
 # --- Read shapes ------------------------------------------------------------
 
-class _SubmissionRead(serializers.ModelSerializer):
+class SubmissionPhotoReadSerializer(serializers.Serializer):
+    id = serializers.UUIDField(allow_null=True)
+    photo_url = serializers.URLField(allow_null=True)
+    thumbnail_url = serializers.URLField(allow_null=True)
+    created_at = serializers.DateTimeField()
+
+
+class SubmissionPhotosMixin:
+    @extend_schema_field(SubmissionPhotoReadSerializer(many=True))
+    def get_photos(self, obj):
+        request = self.context.get("request")
+        photos = getattr(obj, "ordered_photos", None)
+        if photos is None:
+            photos = list(obj.photos.all())
+        if not photos:
+            # Older rows (and test factories) predate SubmissionPhoto; fall back to the primary key.
+            return [{
+                "id": None,
+                "photo_url": photo_url(obj.photo_key, request, size="normal"),
+                "thumbnail_url": photo_url(obj.photo_key, request, size="thumbnail"),
+                "created_at": obj.created_at,
+            }]
+        return [{
+            "id": photo.id,
+            "photo_url": photo_url(photo.photo_key, request, size="normal"),
+            "thumbnail_url": photo_url(photo.photo_key, request, size="thumbnail"),
+            "created_at": photo.created_at,
+        } for photo in photos]
+
+
+class _SubmissionRead(SubmissionPhotosMixin, serializers.ModelSerializer):
+    photos = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     thumbnail_url = serializers.SerializerMethodField()
     lat = serializers.FloatField(read_only=True)
@@ -57,8 +89,8 @@ class MySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "status", "revision", "lat", "lng", "bloom_start",
-                  "bloom_end", "description", "latest_review", "created_at", "updated_at"]
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "status", "revision", "lat", "lng",
+                  "bloom_start", "bloom_end", "description", "latest_review", "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -73,7 +105,7 @@ class GallerySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "bloom_start", "bloom_end", "contributor",
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "bloom_start", "bloom_end", "contributor",
                   "created_at"]
 
 
@@ -84,8 +116,9 @@ class SubmissionDetailSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "lat", "lng", "bloom_start",
-                  "bloom_end", "description", "contributor", "latest_review", "created_at", "updated_at"]
+        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "photos", "lat", "lng",
+                  "bloom_start", "bloom_end", "description", "contributor", "latest_review", "created_at",
+                  "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -168,16 +201,31 @@ class SubmissionWriteSerializer(serializers.Serializer):
         if "plant" in attrs:
             return attrs["plant"]
         name = attrs["new_plant_name"]
-        instance = self.instance
-        lat = attrs.get("lat")
-        lng = attrs.get("lng")
-        if lat is None and instance is not None:
-            lat, lng = instance.lat, instance.lng
-        if lat is not None and lng is not None:
-            existing = find_existing_plant(name, lat, lng, user=user)
-            if existing is not None:
-                return existing
-        return Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
+        # Reuse the user's own pending plant with the same name instead of creating duplicates.
+        existing = Plant.objects.filter(
+            common_name__iexact=name, status=PlantStatus.PENDING, created_by=user
+        ).first()
+        return existing or Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
+
+    def _ensure_primary_photo(self, submission):
+        if not submission.photos.filter(photo_key=submission.photo_key).exists():
+            SubmissionPhoto.objects.create(
+                submission=submission,
+                user=submission.user,
+                photo_key=submission.photo_key,
+                position=0,
+            )
+
+    def _add_photo(self, submission, photo_key, user):
+        self._ensure_primary_photo(submission)
+        next_position = (
+            submission.photos.order_by("-position").values_list("position", flat=True).first() or 0
+        ) + 1
+        SubmissionPhoto.objects.get_or_create(
+            submission=submission,
+            photo_key=photo_key,
+            defaults={"user": user, "position": next_position},
+        )
 
     def _publish_plant_for_submission(self, plant, submission):
         plant = Plant.objects.select_for_update().get(pk=plant.pk)
@@ -195,16 +243,42 @@ class SubmissionWriteSerializer(serializers.Serializer):
     @transaction.atomic
     def create(self, validated_data):
         user = self.context["request"].user
-        plant = self._plant_for(validated_data, user)
+        lat, lng = validated_data["lat"], validated_data["lng"]
+        plant = validated_data.get("plant")
+        name = validated_data.get("new_plant_name")
+
+        # A matching sighting already exists: attach this photo to the earliest one instead
+        # of creating another submission (and tell the client via `grouped`/`message`).
+        grouped = (
+            find_group_submission(lat, lng, plant=plant)
+            if plant is not None
+            else find_group_submission(lat, lng, name=name)
+        )
+        if grouped is not None:
+            grouped = Submission.objects.select_for_update().select_related("plant").get(pk=grouped.pk)
+            self._add_photo(grouped, validated_data["photo_key"], user)
+            grouped.save(update_fields=["updated_at"])
+            self._publish_plant_for_submission(grouped.plant, grouped)
+            grouped._grouped = True
+            return grouped
+
+        if plant is None:
+            plant = self._plant_for(validated_data, user)
         submission = Submission.objects.create(
             user=user,
             plant=plant,
-            location=point(validated_data["lat"], validated_data["lng"]),
+            location=point(lat, lng),
             bloom_start=validated_data["bloom_start"],
             bloom_end=validated_data["bloom_end"],
             description=validated_data.get("description", ""),
             photo_key=validated_data["photo_key"],
             status=SubmissionStatus.APPROVED,
+        )
+        SubmissionPhoto.objects.create(
+            submission=submission,
+            user=user,
+            photo_key=validated_data["photo_key"],
+            position=0,
         )
         self._publish_plant_for_submission(plant, submission)
         add_reputation(
@@ -219,6 +293,7 @@ class SubmissionWriteSerializer(serializers.Serializer):
     def update(self, instance, validated_data):
         """Apply edits and publish them as a new revision."""
         user = self.context["request"].user
+        old_photo_key = instance.photo_key
         if "plant" in validated_data or "new_plant_name" in validated_data:
             instance.plant = self._plant_for(validated_data, user)
         if "lat" in validated_data:
@@ -229,6 +304,18 @@ class SubmissionWriteSerializer(serializers.Serializer):
         instance.status = SubmissionStatus.APPROVED
         instance.revision += 1
         instance.save()
+        if instance.photo_key != old_photo_key:
+            primary = instance.photos.order_by("position", "created_at").first()
+            if primary is None:
+                SubmissionPhoto.objects.create(
+                    submission=instance,
+                    user=instance.user,
+                    photo_key=instance.photo_key,
+                    position=0,
+                )
+            else:
+                primary.photo_key = instance.photo_key
+                primary.save(update_fields=["photo_key"])
         self._publish_plant_for_submission(instance.plant, instance)
         add_reputation(
             user.id,
@@ -239,12 +326,25 @@ class SubmissionWriteSerializer(serializers.Serializer):
         return instance
 
 
-class SubmissionCreatedSerializer(serializers.ModelSerializer):
+class SubmissionCreatedSerializer(SubmissionPhotosMixin, serializers.ModelSerializer):
     plant = PlantMiniStatusSerializer()
+    photos = serializers.SerializerMethodField()
+    grouped = serializers.SerializerMethodField()
+    message = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "created_at"]
+        fields = ["id", "status", "revision", "plant", "photos", "grouped", "message", "created_at"]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_grouped(self, obj):
+        return bool(getattr(obj, "_grouped", False))
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_message(self, obj):
+        if not getattr(obj, "_grouped", False):
+            return None
+        return f"Your photo was added to an existing sighting of {obj.plant.common_name}."
 
 
 class SubmissionReportCreateSerializer(serializers.Serializer):
