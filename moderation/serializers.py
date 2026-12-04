@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from core.choices import Decision
 
-from .models import Review
+from .models import ModerationLog, Review
 
 
 class DecisionSerializer(serializers.Serializer):
@@ -45,3 +45,42 @@ class ReviewHistorySerializer(serializers.ModelSerializer):
 
     def get_reviewer(self, obj) -> dict:
         return {"id": obj.reviewer_id, "display_name": obj.reviewer.public_name}
+
+
+class ModerationLogSerializer(serializers.ModelSerializer):
+    actor = serializers.SerializerMethodField()
+    target_user = serializers.SerializerMethodField()
+    submission_id = serializers.UUIDField(read_only=True, allow_null=True)
+    plant_edit_id = serializers.UUIDField(read_only=True, allow_null=True)
+    report_id = serializers.UUIDField(read_only=True, allow_null=True)
+    review_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = ModerationLog
+        fields = [
+            "id",
+            "actor",
+            "action",
+            "target_type",
+            "target_id",
+            "target_user",
+            "submission_id",
+            "plant_edit_id",
+            "report_id",
+            "review_id",
+            "decision",
+            "comment",
+            "reason",
+            "details",
+            "created_at",
+        ]
+
+    def get_actor(self, obj) -> dict | None:
+        if obj.actor_id is None:
+            return None
+        return {"id": obj.actor_id, "display_name": obj.actor.public_name}
+
+    def get_target_user(self, obj) -> dict | None:
+        if obj.target_user_id is None:
+            return None
+        return {"id": obj.target_user_id, "display_name": obj.target_user.public_name}

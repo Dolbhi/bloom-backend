@@ -1,7 +1,7 @@
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
-from core.pagination import CURSOR_PARAMETERS, QueueCursorPagination
+from core.pagination import CURSOR_PARAMETERS, CursorPagination, QueueCursorPagination
 from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -15,9 +15,10 @@ from submissions.duplicates import possible_duplicates
 from submissions.models import Submission, SubmissionReport
 
 from . import services
-from .models import Review
+from .models import ModerationLog, Review
 from .serializers import (
     DecisionSerializer,
+    ModerationLogSerializer,
     PlantEditDecisionSerializer,
     ReviewHistorySerializer,
     SubmissionDecisionSerializer,
@@ -88,6 +89,37 @@ class QueueView(APIView):
         paginator = QueueCursorPagination()
         page = paginator.paginate_queryset(items, request, view=self)
         return paginator.get_paginated_response(page)
+
+
+class ModerationLogView(APIView):
+    """Append-only audit trail of every moderation action, newest first."""
+
+    permission_classes = [IsModerator]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("action", OpenApiTypes.STR, enum=list(ModerationLog.Action.values)),
+            OpenApiParameter("target_type", OpenApiTypes.STR, enum=list(ModerationLog.TargetType.values)),
+            OpenApiParameter("target_id", OpenApiTypes.STR),
+            *CURSOR_PARAMETERS,
+        ],
+        responses=ModerationLogSerializer(many=True),
+        tags=["moderation"],
+    )
+    def get(self, request):
+        logs = ModerationLog.objects.select_related("actor", "target_user")
+        action = params.choice(request.query_params, "action", ModerationLog.Action.values)
+        target_type = params.choice(request.query_params, "target_type", ModerationLog.TargetType.values)
+        target_id = params.uuid_value(request.query_params, "target_id")
+        if action:
+            logs = logs.filter(action=action)
+        if target_type:
+            logs = logs.filter(target_type=target_type)
+        if target_id:
+            logs = logs.filter(target_id=target_id)
+        paginator = CursorPagination()
+        page = paginator.paginate_queryset(logs, request, view=self)
+        return paginator.get_paginated_response(ModerationLogSerializer(page, many=True).data)
 
 
 def _decision_response(item_key, item_id, result):

@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.2.0
+**Contract version:** 0.2.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -77,7 +77,7 @@ There are no distinct `trusted` or `reviewer` roles. Users eligible by metrics r
 
 ### 2.4 Permission matrix
 
-Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue and moderation actions. There is no assigned-reviewer workflow, suspension/appeal workflow, generic flag workflow, or moderation audit-log API.
+Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue, moderation actions, and the audit log. There is no assigned-reviewer workflow, suspension/appeal workflow, or generic flag workflow.
 
 ### 2.5 Error shape
 
@@ -640,7 +640,7 @@ Auth: user with moderation access. Request: `{ "disabled": true }`. Response: `{
 
 This toggles metric-based review access; it does not grant a distinct reviewer role. Role changes are managed through Django admin, not an API.
 
-User suspension, unsuspension, appeals, moderation audit logs, generic flag resolution, and `/moderation/users/{id}/roles/` are unimplemented.
+User suspension, unsuspension, appeals, generic flag resolution, and `/moderation/users/{id}/roles/` are unimplemented.
 
 ### 8.7 Reputation
 
@@ -651,6 +651,46 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 ### 8.8 Notifications
 
 Notification storage, delivery, list/read endpoints, and push support are unimplemented.
+
+### 8.9 Moderation audit log
+
+Every moderation action is appended to an immutable database table. Logged actions include submission takedowns, plant-edit decisions, report dismissals, and reviewer-access changes. Each entry records the actor, action, target type and ID, the affected user, optional linked submission/plant-edit/report/review, a comment, action-specific details, and when it happened.
+
+Actions: `submission_removed`, `plant_edit_approved`, `plant_edit_changes_requested`, `plant_edit_rejected`, `report_dismissed`, `reviewer_disabled`, `reviewer_enabled`.
+
+Target types: `submission`, `plant_edit`, `submission_report`, `user`, `review`.
+
+#### `GET /moderation/logs/?action=&target_type=&target_id=&cursor=&limit=` — Owner: BE
+Auth: user with moderation access. Newest first, cursor-paginated. All filters are optional.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "actor": { "id": "...", "display_name": "Mod" },
+      "action": "submission_removed",
+      "target_type": "submission",
+      "target_id": "...",
+      "target_user": { "id": "...", "display_name": "Jane" },
+      "submission_id": "...",
+      "plant_edit_id": null,
+      "report_id": null,
+      "review_id": "...",
+      "comment": "Confirmed by report.",
+      "details": {
+        "decision": "remove",
+        "previous_status": "approved",
+        "new_status": "removed"
+      },
+      "created_at": "2026-12-04T21:30:00Z"
+    }
+  ]
+}
+```
 
 ---
 
@@ -705,3 +745,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 |---|---|---|
 | 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
+| 0.2.1 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
