@@ -355,7 +355,7 @@ For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is req
 
 Only one photo is uploaded per request and one bloom window is stored. `client_request_id` idempotency is unimplemented.
 
-**Duplicate grouping.** Before creating a sighting, the backend looks for an approved sighting of the same plant (same `plant_id`, or case-insensitive common/scientific name when using `new_plant_name`) where **both** `lat` and `lng` are within `PLANT_MATCH_DEGREES` (default `0.0001°`). If one exists, the uploaded photo is appended to the **oldest** matching sighting instead of creating a new submission. Each request is checked independently, so multiple photos are each traced against this rule. Grouping a photo does not add reputation (it is not a new sighting).
+**Duplicate grouping.** Before creating a sighting, the backend looks for an approved sighting of the same plant (same `plant_id`, or a case-insensitive common/scientific-name match) where **both** `lat` and `lng` are within `PLANT_MATCH_DEGREES` (default `0.0001°`). If one exists, the uploaded photo is appended to the **oldest** matching sighting instead of creating a new submission. Each request is checked independently, so multiple photos are each traced against this rule. Grouping a photo does not add reputation (it is not a new sighting).
 
 Response `201` for a new submission:
 ```json
