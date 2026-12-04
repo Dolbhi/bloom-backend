@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.2.0
+**Contract version:** 0.2.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -353,7 +353,7 @@ Request:
 
 For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is required. `photo_key`, `lat`, `lng`, and one `bloom_start`/`bloom_end` date range are required. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters; a `plant_id` can be used to add another sighting to an existing plant.
 
-Only one photo and one bloom window are supported. Duplicate-name detection and `client_request_id` idempotency are unimplemented.
+Only one photo and one bloom window are supported. When creating a plant with `new_plant_name`, the backend reuses the plant of the earliest matching sighting instead of creating a duplicate: common names must match case-insensitively, and the sighting's latitude and longitude must both be within `0.0001` degrees of the new location. The new submission is attached to that existing plant. `client_request_id` idempotency is unimplemented.
 
 Response `201`: `{ "id", "status", "revision", "plant": { "id", "common_name", "status" }, "created_at" }`. New submissions are created as `approved`, and their plant is published immediately.
 
@@ -684,6 +684,7 @@ REFRESH_TOKEN_TTL:          30d
 PUBLIC_LOCATION_PRECISION:  exact coordinates
 MAP_CLUSTER_ZOOM:           unimplemented
 MAP_MAX_POINTS:             500 sightings
+PLANT_MATCH_DEGREES:        0.0001
 PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
 ```
@@ -705,3 +706,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 |---|---|---|
 | 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
+| 0.2.1 | 2026-12-04 | Document plant aggregation: new-plant submissions reuse the earliest sighting's plant when names match and coordinates are within 0.0001 degrees. |

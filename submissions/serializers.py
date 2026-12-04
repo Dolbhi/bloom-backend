@@ -12,6 +12,7 @@ from core.serializers import ContributorSerializer, PlantMiniSerializer, PlantMi
 from core.storage import content_type_for_key, get_storage, key_belongs_to, photo_url
 from moderation.models import ReputationEvent, Review
 from moderation.services import add_reputation
+from plants.matching import find_existing_plant
 from plants.models import Plant
 
 from .models import MAX_WINDOW_DAYS, Submission, SubmissionReport
@@ -167,11 +168,16 @@ class SubmissionWriteSerializer(serializers.Serializer):
         if "plant" in attrs:
             return attrs["plant"]
         name = attrs["new_plant_name"]
-        # Reuse the user's own pending plant with the same name instead of creating duplicates
-        existing = Plant.objects.filter(
-            common_name__iexact=name, status=PlantStatus.PENDING, created_by=user
-        ).first()
-        return existing or Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
+        instance = self.instance
+        lat = attrs.get("lat")
+        lng = attrs.get("lng")
+        if lat is None and instance is not None:
+            lat, lng = instance.lat, instance.lng
+        if lat is not None and lng is not None:
+            existing = find_existing_plant(name, lat, lng, user=user)
+            if existing is not None:
+                return existing
+        return Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
 
     def _publish_plant_for_submission(self, plant, submission):
         plant = Plant.objects.select_for_update().get(pk=plant.pk)

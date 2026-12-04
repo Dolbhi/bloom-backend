@@ -167,6 +167,69 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
         self.assertEqual(self.client.post("/api/v1/submissions", self.body()).status_code, 403)
 
 
+class PlantAggregationTests(TempMediaMixin, APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_authenticate(self.user)
+        self._photo = 0
+
+    def post(self, name, lat=-37.88, lng=145.06):
+        self._photo += 1
+        key = self.put_photo(f"submissions/{self.user.id}/2026/11/aggregate{self._photo}.jpg")
+        res = self.client.post("/api/v1/submissions", {
+            "new_plant_name": name,
+            "photo_key": key,
+            "lat": lat,
+            "lng": lng,
+            "bloom_start": "2026-08-01",
+            "bloom_end": "2026-09-30",
+        })
+        self.assertEqual(res.status_code, 201, res.data)
+        return res
+
+    def test_same_name_and_nearby_location_reuses_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("golden wattle", lat=-37.88005, lng=145.06005)
+
+        self.assertEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 1)
+        self.assertEqual(
+            Submission.objects.filter(plant_id=first.data["plant"]["id"]).count(), 2
+        )
+
+    def test_outside_latitude_tolerance_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Golden Wattle", lat=-37.8802)
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_outside_longitude_tolerance_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Golden Wattle", lng=145.0602)
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_same_location_with_different_name_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Silver Wattle")
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_uses_the_earliest_matching_sighting(self):
+        first = self.post("Golden Wattle")
+        later_plant = make_plant("Golden Wattle")
+        make_submission(user=self.user, plant=later_plant, lat=-37.88, lng=145.06)
+
+        third = self.post("Golden Wattle")
+
+        self.assertEqual(third.data["plant"]["id"], first.data["plant"]["id"])
+        self.assertNotEqual(third.data["plant"]["id"], str(later_plant.id))
+        self.assertEqual(Plant.objects.count(), 2)
+
+
 class VisibilityTests(APITestCase):
     def test_removed_sighting_only_for_owner_and_moderators(self):
         owner = make_user()
