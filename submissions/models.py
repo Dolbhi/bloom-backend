@@ -62,6 +62,32 @@ class Submission(models.Model):
         return bool(user and user.is_authenticated and (self.user_id == user.id or is_moderator(user)))
 
 
+class SubmissionPhoto(models.Model):
+    """Additional photos grouped into one sighting under the duplicate criteria."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    submission = models.ForeignKey(Submission, on_delete=models.CASCADE, related_name="photos")
+    photo_key = models.CharField(max_length=255)
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["submission", "photo_key"],
+                name="submission_photo_unique_key_per_submission",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["submission", "position"], name="submission_photo_order_idx"),
+            models.Index(fields=["photo_key"], name="submission_photo_key_idx"),
+        ]
+
+    def __str__(self):
+        return f"Photo {self.position} for submission #{self.submission_id}"
+
+
 class SubmissionReport(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
