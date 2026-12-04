@@ -127,6 +127,23 @@ class PlantEditAuditLogTests(APITestCase):
         self.assertEqual(log.comment, "Please add a source")
         self.assertEqual(log.details["new_status"], "changes_requested")
 
+    def test_reject_writes_audit_log(self):
+        edit = PlantEdit.objects.create(
+            plant=self.plant,
+            user=self.author,
+            proposed_changes={"description": "Incorrect information"},
+        )
+        response = decide_plant_edit(self.client, edit, "reject")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        log = ModerationLog.objects.get()
+        self.assertEqual(log.action, ModerationLog.Action.PLANT_EDIT_REJECTED)
+        self.assertEqual(log.target_type, ModerationLog.TargetType.PLANT_EDIT)
+        self.assertEqual(log.target_id, edit.id)
+        self.assertEqual(log.plant_edit, edit)
+        self.assertEqual(log.details["previous_status"], "pending")
+        self.assertEqual(log.details["new_status"], "rejected")
+
     def test_conflict_writes_no_audit_log(self):
         make_plant("A", "Acacia pycnantha")
         edit = PlantEdit.objects.create(
@@ -199,3 +216,22 @@ class ReviewerStatusAuditLogTests(APITestCase):
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(ModerationLog.objects.count(), 0)
+
+    def test_reviewer_reenabled_writes_audit_log(self):
+        mod = make_moderator()
+        user = make_user(reviewer_disabled=True)
+        self.client.force_authenticate(mod)
+
+        response = self.client.patch(
+            f"/api/v1/users/{user.id}/reviewer-status", {"disabled": False}
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+
+        log = ModerationLog.objects.get()
+        self.assertEqual(log.actor, mod)
+        self.assertEqual(log.target_user, user)
+        self.assertEqual(log.action, ModerationLog.Action.REVIEWER_ENABLED)
+        self.assertEqual(log.target_type, ModerationLog.TargetType.USER)
+        self.assertEqual(log.target_id, user.id)
+        self.assertEqual(log.details["previous"], True)
+        self.assertEqual(log.details["new"], False)
