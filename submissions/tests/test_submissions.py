@@ -290,3 +290,54 @@ class SubmissionReportTests(APITestCase):
         self.client.force_authenticate(make_user())
         self.assertEqual(self.client.post(self.url, {}).status_code, 400)
         self.assertEqual(self.client.post(self.url, {"reason": ""}).status_code, 400)
+
+
+class WeightedReportTests(APITestCase):
+    def setUp(self):
+        self.author = make_user()
+        self.submission = make_submission(user=self.author)
+        self.url = f"/api/v1/submissions/{self.submission.id}/reports"
+        self.threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
+
+    def report(self, user, reason="Needs review."):
+        self.client.force_authenticate(user)
+        return self.client.post(self.url, {"reason": reason})
+
+    def test_report_snapshots_reporter_reputation_as_weight_with_minimum_one(self):
+        low = make_user(reputation=-50)
+        high = make_user(reputation=25)
+        low_report = self.report(low, "Low reputation report")
+        high_report = self.report(high, "High reputation report")
+        self.assertEqual(low_report.status_code, 201, low_report.data)
+        self.assertEqual(high_report.status_code, 201, high_report.data)
+        self.assertEqual(low_report.data["weight"], 1)
+        self.assertEqual(high_report.data["weight"], 25)
+        self.assertEqual(SubmissionReport.objects.get(pk=low_report.data["id"]).weight, 1)
+
+    def test_open_report_weights_are_summed_to_hide_submission(self):
+        first = make_user(reputation=self.threshold - 1)
+        second = make_user(reputation=1)
+        first_response = self.report(first, "First report")
+        self.assertEqual(first_response.status_code, 201, first_response.data)
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "approved")
+
+        second_response = self.report(second, "Second report")
+        self.assertEqual(second_response.status_code, 201, second_response.data)
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "hidden")
+
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 404)
+        self.client.force_authenticate(self.author)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+        self.client.force_authenticate(make_moderator())
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+
+    def test_hidden_submission_cannot_be_reported_again(self):
+        self.report(make_user(reputation=self.threshold), "Hides it")
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "hidden")
+        response = self.report(make_user(), "Another report")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(SubmissionReport.objects.filter(submission=self.submission).count(), 1)

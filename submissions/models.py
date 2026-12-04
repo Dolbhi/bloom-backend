@@ -79,6 +79,9 @@ class SubmissionReport(models.Model):
         related_name="submission_reports",
     )
     reason = models.CharField(max_length=1000)
+    # Reporter reputation at the time the report was made. Higher weights reach
+    # the moderation queue first and count more towards hiding the submission.
+    weight = models.IntegerField(default=1)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

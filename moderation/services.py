@@ -71,16 +71,22 @@ def _check(decision, comment, reviewer, author_id):
 
 def decide_submission(submission_id, reviewer, decision, comment=""):
     submission = Submission.objects.select_related("plant").get(pk=submission_id)
-    if decision != Decision.REMOVE:
-        raise ValidationError({"decision": ["Accepted submissions can only be taken down."]})
+    if decision not in (Decision.APPROVE, Decision.REMOVE):
+        raise ValidationError({"decision": ["Hidden submissions can only be restored or taken down."]})
     _check(decision, comment, reviewer, submission.user_id)
-    new_status = SubmissionStatus.REMOVED
     rules = settings.BLOOM
-    if submission.status != SubmissionStatus.APPROVED:
-        raise UnprocessableEntity("Only public submissions can be taken down.")
+
+    if decision == Decision.APPROVE:
+        if submission.status != SubmissionStatus.HIDDEN:
+            raise UnprocessableEntity("Only hidden submissions can be restored.")
+        new_status = SubmissionStatus.APPROVED
+    else:
+        if submission.status not in (SubmissionStatus.APPROVED, SubmissionStatus.HIDDEN):
+            raise UnprocessableEntity("Only public or hidden submissions can be taken down.")
+        new_status = SubmissionStatus.REMOVED
 
     with transaction.atomic():
-        updated = Submission.objects.filter(pk=submission.pk, status=SubmissionStatus.APPROVED).update(
+        updated = Submission.objects.filter(pk=submission.pk, status=submission.status).update(
             status=new_status, updated_at=timezone.now()
         )
         if not updated:
@@ -94,41 +100,48 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
             comment=(comment or "").strip(),
         )
 
-        plant = Plant.objects.select_for_update().get(pk=submission.plant_id)
-        if plant.hero_submission_id == submission.pk:
-            replacement = (
-                Submission.objects.filter(plant=plant, status=SubmissionStatus.APPROVED)
-                .exclude(pk=submission.pk)
-                .order_by("created_at")
-                .first()
-            )
-            plant.hero_submission = replacement
-            plant.save(update_fields=["hero_submission", "updated_at"])
-
         changes = []
-        approved_delta = (
-            ReputationEvent.objects.filter(
-                Q(submission=submission) | Q(review__submission=submission),
-                reason=Reason.SUBMISSION_APPROVED,
-                user_id=submission.user_id,
-            )
-            .aggregate(total=Sum("delta"))["total"]
-            or 0
-        )
-        changes.append(
-            add_reputation(
-                submission.user_id,
-                -approved_delta,
-                Reason.SUBMISSION_REMOVED,
-                review=review,
-                submission=submission,
-            )
-        )
         resolved_at = timezone.now()
+
+        if decision == Decision.REMOVE:
+            plant = Plant.objects.select_for_update().get(pk=submission.plant_id)
+            if plant.hero_submission_id == submission.pk:
+                replacement = (
+                    Submission.objects.filter(plant=plant, status=SubmissionStatus.APPROVED)
+                    .exclude(pk=submission.pk)
+                    .order_by("created_at")
+                    .first()
+                )
+                plant.hero_submission = replacement
+                plant.save(update_fields=["hero_submission", "updated_at"])
+
+            approved_delta = (
+                ReputationEvent.objects.filter(
+                    Q(submission=submission) | Q(review__submission=submission),
+                    reason=Reason.SUBMISSION_APPROVED,
+                    user_id=submission.user_id,
+                )
+                .aggregate(total=Sum("delta"))["total"]
+                or 0
+            )
+            changes.append(
+                add_reputation(
+                    submission.user_id,
+                    -approved_delta,
+                    Reason.SUBMISSION_REMOVED,
+                    review=review,
+                    submission=submission,
+                )
+            )
+            report_status = SubmissionReport.Status.REMOVED
+        else:
+            # Restoring a hidden submission means the moderator found the reports unfounded.
+            report_status = SubmissionReport.Status.DISMISSED
+
         SubmissionReport.objects.filter(
             submission=submission, status=SubmissionReport.Status.OPEN
         ).update(
-            status=SubmissionReport.Status.REMOVED,
+            status=report_status,
             resolved_by=reviewer,
             resolved_at=resolved_at,
         )

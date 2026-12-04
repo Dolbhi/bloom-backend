@@ -77,6 +77,7 @@ class QueueView(APIView):
                     "thumbnail_url": photo_url(report.submission.photo_key, request),
                     "plant_name": report.submission.plant.common_name,
                     "reason": report.reason,
+                    "weight": report.weight,
                     "contributor": contributor_block(report.submission.user),
                     "created_at": report.created_at,
                     "queued_at": report.created_at,
@@ -84,7 +85,13 @@ class QueueView(APIView):
                 for report in reports
             ]
 
-        items.sort(key=lambda i: i["queued_at"])
+        # More reputable reporters surface first; ties stay oldest-first. Plant edits
+        # have no weight and follow the reports. The synthetic key lets cursor
+        # pagination preserve this ordering across pages.
+        for item in items:
+            # Invert the weight so higher weights sort first under ascending order.
+            weight_key = 10**18 - max(int(item.get("weight", 0)), 0)
+            item["_queue_key"] = f"{weight_key:019d}:{item['queued_at'].isoformat()}"
         paginator = QueueCursorPagination()
         page = paginator.paginate_queryset(items, request, view=self)
         return paginator.get_paginated_response(page)
@@ -131,6 +138,7 @@ class SubmissionReviewView(APIView):
                     "id": report.id,
                     "reason": report.reason,
                     "status": report.status,
+                    "weight": report.weight,
                     "created_at": report.created_at,
                     "resolved_at": report.resolved_at,
                 }

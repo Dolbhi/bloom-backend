@@ -240,7 +240,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.2.0",
+    "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -272,6 +272,9 @@ BLOOM = {
     "REVIEWER_MAX_DECLINED_PERCENT": env_int("REVIEWER_MAX_DECLINED_PERCENT", 15),
     # Contributors below this are flagged "low_reputation" in the queue (stricter review).
     "LOW_REPUTATION": env_int("LOW_REPUTATION", 0),
+    # Open report weights are summed; once they reach this total the submission is
+    # hidden from public reads until a moderator restores or removes it.
+    "REPORT_HIDE_THRESHOLD": env_int("REPORT_HIDE_THRESHOLD", 3),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),

@@ -146,7 +146,7 @@ class DecisionTests(APITestCase):
 
     def test_invalid_decision(self):
         self.assertEqual(decide(self.client, self.sub, "maybe").status_code, 400)
-        self.assertEqual(decide(self.client, self.sub, "approve").status_code, 400)
+        self.assertEqual(decide(self.client, self.sub, "approve").status_code, 422)
 
     def test_owner_sees_reviewer_comment(self):
         decide(self.client, self.sub, "remove", "Photo is misleading")
@@ -279,3 +279,82 @@ class PlantEditDecisionTests(APITestCase):
         self.assertEqual(res.status_code, 409)
         edit.refresh_from_db()
         self.assertEqual(edit.status, "pending")   # rolled back
+
+
+class HiddenSubmissionModerationTests(APITestCase):
+    def setUp(self):
+        self.mod = make_moderator()
+        self.author = make_user()
+        self.submission = make_submission(user=self.author)
+        self.threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
+        self.reporter = make_user(reputation=self.threshold)
+        self.client.force_authenticate(self.reporter)
+        response = self.client.post(
+            f"/api/v1/submissions/{self.submission.id}/reports",
+            {"reason": "This does not match the plant."},
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.report = SubmissionReport.objects.get(pk=response.data["id"])
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "hidden")
+        self.client.force_authenticate(self.mod)
+
+    def test_queue_prioritises_higher_weight_reports(self):
+        low_submission = make_submission()
+        high_submission = make_submission()
+        low = SubmissionReport.objects.create(
+            submission=low_submission,
+            reporter=make_user(),
+            reason="Low weight",
+            weight=1,
+        )
+        high = SubmissionReport.objects.create(
+            submission=high_submission,
+            reporter=make_user(),
+            reason="High weight",
+            weight=10,
+        )
+        response = self.client.get("/api/v1/moderation/queue", {"type": "report"})
+        self.assertEqual(response.status_code, 200)
+        ids = [item["id"] for item in response.data["results"]]
+        self.assertLess(ids.index(high.id), ids.index(low.id))
+        weights = {item["id"]: item["weight"] for item in response.data["results"]}
+        self.assertEqual(weights[high.id], 10)
+        self.assertEqual(weights[low.id], 1)
+
+    def test_moderator_can_restore_hidden_submission_and_dismiss_reports(self):
+        response = decide(self.client, self.submission, "approve", "Reports were mistaken.")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["submission"]["status"], "approved")
+        self.submission.refresh_from_db()
+        self.report.refresh_from_db()
+        self.assertEqual(self.submission.status, "approved")
+        self.assertEqual(self.report.status, SubmissionReport.Status.DISMISSED)
+        self.assertIsNotNone(self.report.resolved_at)
+        self.client.force_authenticate(None)
+        self.assertEqual(
+            self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200
+        )
+
+    def test_moderator_can_take_down_hidden_submission_and_mark_reports_removed(self):
+        add_reputation(
+            self.author.id,
+            REP["REP_SUBMISSION_APPROVED"],
+            ReputationEvent.Reason.SUBMISSION_APPROVED,
+            submission=self.submission,
+        )
+        response = decide(self.client, self.submission, "remove", "Confirmed by reports.")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["submission"]["status"], "removed")
+        self.submission.refresh_from_db()
+        self.author.refresh_from_db()
+        self.report.refresh_from_db()
+        self.assertEqual(self.submission.status, "removed")
+        self.assertEqual(self.author.reputation, 0)
+        self.assertEqual(self.report.status, SubmissionReport.Status.REMOVED)
+
+    def test_approve_is_only_for_hidden_submissions(self):
+        self.client.force_authenticate(self.mod)
+        response = decide(self.client, make_submission(), "approve")
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(Review.objects.filter(submission__status="approved", decision="approve").count(), 0)

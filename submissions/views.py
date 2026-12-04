@@ -6,6 +6,7 @@ from django.contrib.gis.geos import Polygon
 from django.contrib.gis.measure import D
 from django.core import signing
 from django.db import transaction
+from django.db.models import Sum
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -184,8 +185,24 @@ class SubmissionReportCreateView(APIView):
                 submission=submission,
                 reporter=request.user,
                 status=SubmissionReport.Status.OPEN,
-                defaults={"reason": serializer.validated_data["reason"]},
+                defaults={
+                    "reason": serializer.validated_data["reason"],
+                    # Reputation is a vote weight, but every report still counts at least once.
+                    "weight": max(request.user.reputation, 1),
+                },
             )
+            if created:
+                threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
+                report_weight = (
+                    SubmissionReport.objects.filter(
+                        submission=submission, status=SubmissionReport.Status.OPEN
+                    ).aggregate(total=Sum("weight"))["total"]
+                    or 0
+                )
+                if threshold > 0 and report_weight >= threshold:
+                    Submission.objects.filter(
+                        pk=submission.pk, status=SubmissionStatus.APPROVED
+                    ).update(status=SubmissionStatus.HIDDEN, updated_at=timezone.now())
         return Response(
             SubmissionReportSerializer(report).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
