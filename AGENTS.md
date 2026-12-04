@@ -1,0 +1,707 @@
+# AGENTS.md: Plant Bloom API Contract
+
+This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
+
+**Contract version:** 0.2.0
+**Base URL:** `https://<render-service>.onrender.com/api/v1`
+**Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
+
+---
+
+## 0. Working Rules for Agents
+
+1. **Contract first.** Change this file before changing an endpoint. Frontend agents may assume the shapes here exist even if the backend has not built them yet, and should mock them until they do.
+2. **Versioning.** Breaking changes (removing a field, renaming, changing a type, changing a status meaning) require a new contract version and a note in the changelog (section 12). Additive changes (new optional fields, new endpoints) do not.
+3. **Owners.** Each endpoint has a `Owner` tag: `FE` or `BE`. The owner implements it. Both sides must agree on the shape before implementation.
+4. **Do not invent fields.** If a screen needs data not listed here, add it to this file as a proposed change and flag it. Do not work around it client-side or with undocumented fields.
+5. **Errors are part of the contract.** Every endpoint can return the error shapes in section 2.
+
+---
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Format | JSON request and response bodies, `Content-Type: application/json` (except media upload, see 4.1) |
+| Casing | `snake_case` for all JSON keys |
+| IDs | UUID v4 strings, e.g. `"8f1c2a4e-6b7d-4e9a-9d3c-2f5b8a1e7c10"` |
+| Timestamps | ISO 8601 UTC with `Z`, e.g. `"2026-11-30T04:15:00Z"` |
+| Dates (no time) | `YYYY-MM-DD` |
+| Months | Calendar response uses zero-padded strings `"01"`–`"12"` |
+| Coordinates | Decimal degrees, WGS84. `latitude` in `[-90, 90]`, `longitude` in `[-180, 180]` |
+| Pagination | Cursor-based. List responses are `{ "next": string\|null, "previous": string\|null, "results": [...] }`. `limit` defaults to 20, max 50 |
+| Empty values | Use `null` for unknown scalars and `[]` for empty lists. Do not omit keys |
+| Booleans | `true` / `false` only |
+| Enums | Lowercase snake_case strings, listed in each endpoint |
+
+### Shared enums
+
+```
+submission_status:  approved | changes_requested | rejected | removed
+review_decision:    approve | request_changes | reject | remove
+user_role:          user | moderator | admin
+season:             spring | summer | autumn | winter
+hemisphere:         northern | southern
+```
+
+Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
+
+---
+
+## 2. Authentication, Authorization, and Errors
+
+### 2.1 Tokens
+
+- Auth uses **JWT** via `djangorestframework-simplejwt`.
+- **Access token:** 15 minutes. Sent on every authenticated request as `Authorization: Bearer <access>`.
+- **Refresh token:** 30 days. **Rotated** on every refresh, and the old one is blacklisted.
+- Frontend stores the refresh token in **Expo SecureStore**. Never in AsyncStorage or plain state persistence.
+- On `401`, the frontend calls `POST /auth/refresh/` once, then retries the original request. If refresh fails, it signs the user out.
+- `POST /auth/logout/` blacklists the refresh token.
+
+### 2.2 Email verification
+
+- Registration creates an account with `is_email_verified: false` and returns JWTs. The default backend configuration requires verification before login.
+- Until verified, users cannot upload photos, create submissions, submit reports, or suggest plant edits. These write actions return `403`.
+- Public reads remain available without authentication.
+
+### 2.3 Roles
+
+| Role | How assigned |
+|---|---|
+| `user` | Default at registration |
+| `moderator` | Assigned manually in Django admin, or review access is enabled by the configured reputation/submission metrics |
+| `admin` | Manual, Django admin only |
+
+There are no distinct `trusted` or `reviewer` roles. Users eligible by metrics receive `can_moderate` access; moderators/admins also qualify. The configured eligibility rules are documented in 8.8.
+
+### 2.4 Permission matrix
+
+Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue and moderation actions. There is no assigned-reviewer workflow, suspension/appeal workflow, generic flag workflow, or moderation audit-log API.
+
+### 2.5 Error shape
+
+The backend uses standard Django REST Framework error responses, not a common `{error: ...}` envelope. Validation errors are field-keyed objects, for example:
+
+```json
+{ "password": ["This password is too short. It must contain at least 8 characters."] }
+```
+
+- Authentication, permission, not-found, conflict, and throttling errors generally use `{ "detail": "..." }`.
+- Do not depend on stable application error codes or a `fields` wrapper. Validation detail is returned directly by field name.
+
+| HTTP | Current response | When |
+|---|---|---|
+| 400 | Field-keyed validation errors or `{ "detail": "..." }` | Invalid request |
+| 401 | `{ "detail": "..." }` | Missing/invalid token |
+| 403 | `{ "detail": "..." }` | Verification or permission denied |
+| 404 | `{ "detail": "..." }` | Resource missing or not visible |
+| 409 | `{ "detail": "..." }` | Conflict, such as a concurrent moderation decision |
+| 422 | `{ "detail": "..." }` | Invalid submission transition |
+| 429 | `{ "detail": "...", "available_in": ... }` | Throttled request |
+| 500 | Django/DRF server error response | Unexpected error |
+
+### 2.6 Rate limits
+
+These are the current default settings; deployments may override them through environment variables.
+
+| Scope | Limit |
+|---|---|
+| Auth endpoints | 20 per minute; anonymous requests are keyed by IP, authenticated requests by user |
+| `POST /submissions/{id}/reports/` | 20 per hour per verified user |
+| Submission creation and other endpoints | No rate limit is currently configured |
+
+---
+
+## 3. Accounts and Auth (Category 2)
+
+### 3.1 `POST /auth/signup/` — Owner: BE
+Auth: none. Rate limit: auth scope (2.6).
+
+Request:
+```json
+{
+  "email": "jane@example.com",
+  "password": "correct-horse-battery",
+  "display_name": "Jane"
+}
+```
+
+`display_name` is optional, defaults to an empty string, and is limited to 50 characters. Password validation uses Django's configured validators (minimum 8 characters, common-password and user-similarity checks). Consent versions are not collected by this API.
+
+Response `201`:
+```json
+{
+  "user": {
+    "id": "...",
+    "email": "jane@example.com",
+    "display_name": "Jane",
+    "reputation": 0,
+    "role": "user",
+    "is_email_verified": false,
+    "can_moderate": false,
+    "reviewer_disabled": false,
+    "reviewer_eligibility": {
+      "eligible": false,
+      "reason": "reputation_too_low",
+      "disabled": false,
+      "reputation": 0,
+      "reputation_required": 100,
+      "submissions": 0,
+      "submissions_required": 20,
+      "declined_submissions": 0,
+      "declined_percent": 0,
+      "max_declined_percent": 15
+    }
+  },
+  "access": "eyJ...",
+  "refresh": "eyJ..."
+}
+```
+
+The verification email is sent, but JWTs are issued immediately. The default backend configuration requires verification before login and before upload, submission, report, and plant-edit writes.
+
+### 3.2 `POST /auth/verify-email/` — Owner: BE
+Auth: none.
+
+Request: `{ "uid": "string", "token": "string" }`
+Response `200`: `{ "message": "Email verified successfully.", "user": { ... } }`
+Errors: HTTP `400` field-keyed validation errors (expired or used token).
+
+### 3.3 `POST /auth/resend-verification/` — Owner: BE
+Auth: none. Always returns `202` to avoid account enumeration.
+
+Request: `{ "email": "jane@example.com" }`
+Response `202`: `{ "message": "If an unverified account exists for this address, a verification email has been sent." }`
+
+### 3.4 `POST /auth/login/` — Owner: BE
+Auth: none. Rate limit: auth scope (2.6).
+
+Request: `{ "email": "jane@example.com", "password": "..." }`
+Response `200`:
+```json
+{
+  "access": "eyJ...",
+  "refresh": "eyJ...",
+  "user": {
+    "id": "...",
+    "email": "jane@example.com",
+    "display_name": "Jane",
+    "reputation": 42,
+    "role": "user",
+    "is_email_verified": true,
+    "can_moderate": false,
+    "reviewer_disabled": false,
+    "reviewer_eligibility": {
+      "eligible": true,
+      "reason": "eligible",
+      "disabled": false,
+      "reputation": 100,
+      "reputation_required": 100,
+      "submissions": 20,
+      "submissions_required": 20,
+      "declined_submissions": 0,
+      "declined_percent": 0,
+      "max_declined_percent": 15
+    }
+  }
+}
+```
+Errors: bad credentials return HTTP `400` with `non_field_errors`. Unverified users are denied login when `REQUIRE_EMAIL_VERIFICATION` is enabled (default).
+
+### 3.5 `POST /auth/refresh/` — Owner: BE
+Auth: none (refresh token in body).
+
+Request: `{ "refresh": "eyJ..." }`
+Response `200`: `{ "access": "eyJ...", "refresh": "eyJ..." }` (new refresh token; old one is blacklisted)
+Errors: HTTP `401` with a standard `{ "detail": "..." }` response.
+
+### 3.6 `POST /auth/logout/` — Owner: BE
+Auth: bearer.
+
+Request: `{ "refresh": "eyJ..." }`
+Response `204` (no body).
+
+### 3.7 `POST /auth/password-reset/` — Owner: BE
+Auth: none. Always returns `202`.
+
+Request: `{ "email": "jane@example.com" }`
+Response `202`: `{ "message": "If an account exists for this address, a password reset email has been sent." }`
+
+### 3.8 `POST /auth/password-reset/confirm/` — Owner: BE
+Auth: none.
+
+Request: `{ "uid": "string", "token": "string", "new_password": "string" }`
+Response `200`: `{ "message": "Password reset successfully." }`
+Errors: HTTP `400` field-keyed validation errors.
+
+### 3.9 `GET /users/me/` — Owner: BE
+Auth: bearer.
+
+Response `200`:
+```json
+{
+  "id": "...",
+  "email": "jane@example.com",
+  "display_name": "Jane",
+  "is_email_verified": true,
+  "role": "user",
+  "reputation": 12,
+  "can_moderate": false,
+  "reviewer_disabled": false,
+  "reviewer_eligibility": {
+    "eligible": false,
+    "reason": "reputation_too_low",
+    "disabled": false,
+    "reputation": 12,
+    "reputation_required": 100,
+    "submissions": 0,
+    "submissions_required": 20,
+    "declined_submissions": 0,
+    "declined_percent": 0,
+    "max_declined_percent": 15
+  },
+  "submissions": {
+    "next": null,
+    "previous": null,
+    "results": []
+  }
+}
+```
+
+`submissions` is the current user's cursor-paginated submission list. Notification preferences are not stored or exposed.
+
+### 3.10 `PATCH /users/me/` — Owner: BE
+Auth: bearer.
+
+Request: `{ "display_name": "Jane D." }`
+Response `200`: updated user object (same shape as 3.9).
+
+Changing `notification_preferences` is currently unimplemented; do not send that field.
+
+### 3.11 `POST /users/me/password/` — Owner: BE
+**Unimplemented.** No backend route is available.
+
+### 3.12 `DELETE /users/me/` — Owner: BE
+**Unimplemented.** No backend route is available; account deletion and submission anonymization are not supported.
+
+### 3.13 `GET /users/{id}/` — Owner: BE
+Auth: none; public profile is available anonymously.
+
+Response `200`: `{ "id", "display_name", "reputation", "date_joined", "submissions": { "next", "previous", "results" } }`. Email is never returned.
+
+### 3.14 `GET /legal/current/` — Owner: BE
+**Unimplemented.** No backend route is available.
+
+---
+
+## 4. Plant Submission (Category 3)
+
+### 4.1 Photo uploads and serving
+
+The backend uses photo keys, not media IDs or a completion state. The API validates the uploaded image, size, and metadata when a submission is created.
+
+#### `POST /uploads/presign/` — Owner: BE
+Auth: verified user. Returns HTTP `201`.
+
+Request: `{ "content_type": "image/jpeg", "size_bytes": 1843021 }`
+
+Allowed types: `image/jpeg`, `image/png`, `image/heic`. Maximum size: 10 MiB.
+
+Response:
+```json
+{
+  "upload_url": "https://...",
+  "photo_key": "...",
+  "expires_in": 300,
+  "method": "PUT",
+  "headers": { "Content-Type": "image/jpeg" }
+}
+```
+
+The client sends the raw bytes to `upload_url` with the returned method and headers. For local storage, the URL is served by `PUT /uploads/local/{token}/`; this development route is not used with S3 storage.
+
+#### `GET /photos/{key}/?size=<size>` — Owner: BE
+Redirects to the stored photo URL. `size` is `thumbnail`, `normal`, or `original` (default `normal`). Public submissions' photos can be viewed publicly; unsubmitted uploads can only be previewed by their owner.
+
+There is no `/media/{media_id}/complete/` route or `ready` status. Photo processing/completion is not a separate API operation.
+
+### 4.2 Plant name search
+
+#### `GET /plants/search/?q=<text>` — Owner: BE
+Auth: none. Used for autocomplete on the submission form. Min `q` length 2. Returns at most 10.
+
+Response `200`: an array of `{ "id", "common_name", "scientific_name", "status" }`. Returns at most 10 matches. Approved plants and the caller's own pending plants can be returned. No `match` classification is provided, and approved plants are not filtered by whether they have approved submissions.
+
+### 4.3 Create submission
+
+#### `POST /submissions/` — Owner: BE
+Auth: verified user. No submission-creation rate limit is currently configured.
+
+Request:
+```json
+{
+  "plant_id": "...",
+  "photo_key": "user-id/photo.jpg",
+  "lat": -37.8136,
+  "lng": 144.9631,
+  "bloom_start": "2026-08-01",
+  "bloom_end": "2026-09-30",
+  "description": "Bright yellow ball-shaped flowers on a small tree."
+}
+```
+
+For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is required. `photo_key`, `lat`, `lng`, and one `bloom_start`/`bloom_end` date range are required. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters; a `plant_id` can be used to add another sighting to an existing plant.
+
+Only one photo and one bloom window are supported. Duplicate-name detection and `client_request_id` idempotency are unimplemented.
+
+Response `201`: `{ "id", "status", "revision", "plant": { "id", "common_name", "status" }, "created_at" }`. New submissions are created as `approved`, and their plant is published immediately.
+
+Errors: validation failures are HTTP `400`.
+
+### 4.4 Submission detail
+
+Returned by get and patch. Public reads include exact coordinates. A separate submission-review workflow is not implemented.
+
+```json
+{
+  "id": "...",
+  "status": "approved",
+  "revision": 1,
+  "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
+  "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+  "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
+  "lat": -37.8136,
+  "lng": 144.9631,
+  "bloom_start": "2026-08-01",
+  "bloom_end": "2026-09-30",
+  "description": "Bright yellow ball-shaped flowers on a small tree.",
+  "contributor": { "id": "...", "display_name": "Jane" },
+  "latest_review": null,
+  "created_at": "2026-11-30T04:15:00Z",
+  "updated_at": "2026-11-30T04:15:00Z"
+}
+```
+
+`latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+
+### 4.5 Own submissions
+
+`GET /submissions/mine/` is unimplemented. `GET /users/me/` includes the caller's cursor-paginated submissions instead.
+
+#### `GET /submissions/{id}/` — Owner: BE
+Auth: optional. Approved submissions are public; owners and users with moderation access can also see their visible submissions. Returns the detail shape in 4.4.
+Errors: `404 not_found` for others.
+
+#### `PATCH /submissions/{id}/` — Owner: BE
+Auth: verified owner. Allowed only when `status` is `changes_requested`. Any subset of the create fields may be sent. A successful edit publishes the submission again.
+
+Errors: HTTP `422` when the submission is not in an editable state.
+
+#### `POST /submissions/{id}/withdraw/` — Owner: BE
+**Unimplemented.**
+
+#### `POST /submissions/{id}/resubmit/` — Owner: BE
+**Unimplemented.**
+
+---
+
+## 5. Plant Details (Category 4)
+
+### 5.1 `GET /plants/{id}/` — Owner: BE
+Auth: optional. The endpoint is public and does not return a `viewer_contributed` field.
+
+Response `200`:
+```json
+{
+  "id": "...",
+  "common_name": "Golden Wattle",
+  "scientific_name": "Acacia pycnantha",
+  "description": "Plant description.",
+  "status": "approved",
+  "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+  "prediction": {
+    "start": "08-01",
+    "end": "09-30",
+    "based_on": 5,
+    "bloom_status": "blooming_now",
+    "summary": "Usually blooms Aug 1 to Sep 30 (5 sightings)"
+  },
+  "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
+  "submissions": {
+    "next": null,
+    "previous": null,
+    "results": []
+  }
+}
+```
+
+`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+
+Errors: `404` if the plant is missing or not visible to the caller.
+
+### 5.2 `GET /plants/{id}/submissions/?cursor=&limit=` — Owner: BE
+Auth: optional. Approved submissions only, for the "contributions" section. This standalone route is being added; it returns the same gallery-entry shape as `submissions.results` in 5.1 using cursor pagination.
+
+Response (cursor-paginated):
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "plant": { "id": "...", "common_name": "Golden Wattle" },
+      "photo_url": "https://...",
+      "thumbnail_url": "https://...",
+      "bloom_start": "2026-08-01",
+      "bloom_end": "2026-09-30",
+      "contributor": { "id": "...", "display_name": "Jane" },
+      "created_at": "2026-02-10T00:00:00Z"
+    }
+  ]
+}
+```
+
+### 5.3 Confirmations (post-launch, roadmap)
+`POST /plants/{id}/confirmations/` — Owner: BE. Auth: verified user. Request: `{ "observed_at": "2026-11-28", "latitude": -37.8, "longitude": 144.9 }`. Response `201`. Rate limit: 1 per plant per user per day.
+
+---
+
+## 6. Temporal Representation (Category 5)
+
+### 6.1 Bloom prediction
+
+There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction based on the circular mean of approved submission start and end dates. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius. The response includes `start`, `end`, `based_on`, `bloom_status`, and `summary`; it may include `starts_in_days`.
+
+### 6.2 Seasonal calendar
+
+#### `GET /calendar/?lat=<lat>&lng=<lng>&season=<season>` — Owner: BE
+Auth: none. Both `lat` and `lng` are required. Hemisphere is derived from latitude. `season` is optional and defaults to the current season at that latitude.
+
+Response `200`:
+```json
+{
+  "hemisphere": "southern",
+  "season": "spring",
+  "months": ["09", "10", "11"],
+  "radius_km": 50,
+  "blooming_now": [],
+  "blooming_soon": [],
+  "timeline": []
+}
+```
+
+- Each item in `blooming_now` and `timeline` contains `plant_id`, `common_name`, `start`, `end`, and `based_on`. Items in `blooming_soon` also include `starts_in_days`.
+- `months` contains zero-padded month strings for the selected season. The response does not include year, month, or per-day bloom arrays.
+
+### 6.3 Plant timeline
+
+#### `GET /plants/{id}/timeline/` — Owner: BE
+**Unimplemented.** No backend route is available.
+
+### 6.4 Pollen and hay fever warnings
+
+#### `GET /pollen/warnings/` — Owner: BE
+**Unimplemented.** No provider integration, caching, or warnings endpoint is available.
+
+### 6.5 Caching
+There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
+
+### 6.6 Notification preferences and push
+
+#### `POST /devices/` — Owner: BE
+**Unimplemented.** No device registration or push-token storage is available.
+
+#### `DELETE /devices/{device_id}/` — Owner: BE
+**Unimplemented.** No device endpoint is available.
+
+Notification preference reads and updates are unimplemented. Notifications and push delivery are also unimplemented.
+
+---
+
+## 7. Spatial and Filtering (Categories 6 and 7)
+
+### 7.1 Plant list
+
+#### `GET /plants/` — Owner: BE
+Auth: optional. Returns approved plants only. Cursor pagination uses the `cursor` and `limit` parameters.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "common_name": "Golden Wattle",
+      "scientific_name": "Acacia pycnantha",
+      "description": "Plant description."
+    }
+  ]
+}
+```
+
+Plant filters (`q`, bloom, distance/radius, allergen, and pending status) are unimplemented. Allergen level are not returned.
+
+### 7.2 Map pins
+
+#### `GET /map/pins/?bbox=<west>,<south>,<east>,<north>&plant=<id>&blooming_now=<bool>&season=<season>&near=<lat>,<lng>&radius_km=<km>` — Owner: BE
+Auth: none.
+
+- `bbox` is required as `minLng,minLat,maxLng,maxLat`; coordinates must be in range and min values must be less than max values. No maximum area is enforced.
+- Optional filters: `plant` (plant ID), `blooming_now`, `season`, and `near` with `radius_km`.
+- Clustering and zoom-dependent results are unimplemented.
+
+Response `200`:
+```json
+{
+  "count": 1,
+  "truncated": false,
+  "results": [
+    {
+      "id": "...",
+      "lat": -37.8136,
+      "lng": 144.9631,
+      "plant": { "id": "...", "common_name": "Golden Wattle" },
+      "bloom_start": "2026-08-01",
+      "bloom_end": "2026-09-30",
+      "bloom_status": "blooming_now",
+      "thumbnail_url": "https://..."
+    }
+  ]
+}
+```
+
+- The actual response key is `results` (not `points`). At most 500 sightings are returned; `truncated` is true if more match. Coordinates are exact.
+
+### 7.3 Filter presets (optional, Category 7)
+Filters are persisted on-device by FE (last used). No server endpoint is required for v1.
+
+---
+
+## 8. Community Moderation (Category 8)
+
+### 8.1 Current moderation model
+
+Submissions are published immediately as `approved`; no submission approval or assigned-review workflow exists. Moderators can remove an approved submission. Plant edits are separately queued for moderator decisions (`approve`, `request_changes`, or `reject`).
+
+### 8.2 Moderator queue
+
+#### `GET /moderation/queue/?type=<plant_edit|report>&cursor=&limit=` — Owner: BE
+Auth: user with moderation access. Returns pending plant edits and open reports, oldest first; the caller's own items are excluded. The response is cursor-paginated.
+
+Plant-edit items include `type`, `id`, `plant`, `proposed_changes`, `contributor`, `created_at`, and `queued_at`. Report items include `type`, `id`, `submission_id`, `thumbnail_url`, `plant_name`, `reason`, `contributor`, `created_at`, and `queued_at`.
+
+Submission review assignments and the `/reviews/queue/` endpoint are unimplemented.
+
+### 8.3 Submission moderation
+
+#### `GET /moderation/submissions/{id}/` — Owner: BE
+Auth: user with moderation access. Returns submission details, contributor data, possible duplicates, previous reviews, reports, and exact coordinates.
+
+#### `POST /moderation/submissions/{id}/decision/` — Owner: BE
+Auth: user with moderation access. This action only removes an already approved submission.
+
+Request: `{ "decision": "remove", "comment": "Optional note." }`
+
+Response includes `submission` (`id`, `status`), `review` (`id`, `decision`, `comment`, `submission_revision`), and `reputation_changes`.
+
+An invalid transition returns HTTP `422`; a concurrent decision conflict may return `409`. Approval thresholds, request-changes/reject decisions for submissions, checklists, and a public submission-review endpoint are unimplemented.
+
+### 8.4 Plant-edit moderation
+
+#### `POST /plants/{id}/edits/` — Owner: BE
+Auth: verified user. Request contains `proposed_changes` (a non-empty object with any of `common_name`, `scientific_name`, and `description`) and an optional `reason`. Response `201` contains `id`, `proposed_changes`, `reason`, `status`, and `created_at`.
+
+#### `GET /moderation/plant-edits/{id}/` — Owner: BE
+Auth: user with moderation access. Returns plant, current and proposed values, reason, contributor, review history, and creation time.
+
+#### `POST /moderation/plant-edits/{id}/decision/` — Owner: BE
+Auth: user with moderation access. Accepts `decision` (`approve`, `request_changes`, or `reject`) and an optional comment. Returns the edit status, review, and reputation changes.
+
+### 8.5 Submission reports
+
+#### `POST /submissions/{id}/reports/` — Owner: BE
+Auth: verified user. Rate limit: 20/hour by default per user. Only approved submissions on approved plants can be reported.
+
+Request: `{ "reason": "Free-text reason, up to 1000 characters." }`
+
+The first open report returns `201` with `{ "id", "status", "created_at" }`. Repeating an open report by the same user returns `200` with the existing report. Generic flags on plants/users and flag-reason enums are unimplemented.
+
+#### `POST /moderation/reports/{id}/dismiss/` — Owner: BE
+Auth: user with moderation access. Dismisses an open report and returns `{ "id", "status", "resolved_at" }`. Removing a reported submission also resolves its open reports.
+
+### 8.6 Reviewer access and other moderation features
+
+#### `PATCH /users/{id}/reviewer-status/` — Owner: BE
+Auth: user with moderation access. Request: `{ "disabled": true }`. Response: `{ "reviewer_disabled": true }`.
+
+This toggles metric-based review access; it does not grant a distinct reviewer role. Role changes are managed through Django admin, not an API.
+
+User suspension, unsuspension, appeals, moderation audit logs, generic flag resolution, and `/moderation/users/{id}/roles/` are unimplemented.
+
+### 8.7 Reputation
+
+The backend exposes `reputation` as an integer and it may be negative. Values are configured in backend settings. By default, approved submissions add 10, removed submissions reverse the associated approval reputation, approved/rejected plant edits add/subtract 5, and completed moderator decisions add 2 to the moderator.
+
+Metric-based moderation access defaults to reputation at least 100, at least 20 decided submissions, and a declined-submission percentage below 15. There is no automatic `trusted` role promotion or `TRUST_THRESHOLD`.
+
+### 8.8 Notifications
+
+Notification storage, delivery, list/read endpoints, and push support are unimplemented.
+
+---
+
+## 9. Testing Contract (Category 9)
+
+- There is no `POST /dev/seed/` fixture endpoint. Local development data is created with `python manage.py seed_demo`; it creates a demo moderator and contributor and is guarded against non-debug and Supabase use unless forced.
+- Backend CI runs Django tests and validates the OpenAPI schema. Frontend CI is maintained outside this repository.
+- Example responses in this file are the source for FE mock data. FE mocks live in `/mocks` and must match this file.
+
+---
+
+## 10. Shared Constants
+
+```
+PASSWORD_MIN_LENGTH:        8
+DISPLAY_NAME_MAX:           50
+PLANT_NAME_MIN:             2
+PLANT_NAME_MAX:             80
+BOTANICAL_NAME_MAX:         120
+DESCRIPTION_MIN:            0
+DESCRIPTION_MAX:            2000
+MEDIA_PER_SUBMISSION_MIN:   1
+MEDIA_PER_SUBMISSION_MAX:   1
+BLOOM_WINDOWS_MIN:          1
+BLOOM_WINDOWS_MAX:          1
+MAX_UPLOAD_BYTES:           10485760
+REQUIRED_APPROVALS:         not applicable (submissions publish immediately)
+TRUST_THRESHOLD:            not applicable (no automatic trusted-role promotion)
+ACCESS_TOKEN_TTL:           15m
+REFRESH_TOKEN_TTL:          30d
+PUBLIC_LOCATION_PRECISION:  exact coordinates
+MAP_CLUSTER_ZOOM:           unimplemented
+MAP_MAX_POINTS:             500 sightings
+PAGE_SIZE_DEFAULT:          20
+PAGE_SIZE_MAX:              50
+```
+
+Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
+
+---
+
+## 11. Open Questions
+
+1. **Pollen data source:** before implementing 6.4, name the provider and confirm its licence allows display and caching.
+2. **Plant `allergen_level`:** before implementing this field, decide who curates it and which reference list to use.
+
+---
+
+## 12. Changelog
+
+| Version | Date | Change |
+|---|---|---|
+| 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
+| 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
