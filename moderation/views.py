@@ -28,7 +28,7 @@ QUEUE_TYPES = ("plant_edit", "report")
 
 
 class QueueView(APIView):
-    """Pending plant edits and open reports, oldest first; own content is excluded."""
+    """Pending plant edits and open reports, with high-reputation reports first."""
 
     permission_classes = [IsModerator]
 
@@ -85,11 +85,9 @@ class QueueView(APIView):
                 for report in reports
             ]
 
-        # More reputable reporters surface first; ties stay oldest-first. Plant edits
-        # have no weight and follow the reports. The synthetic key lets cursor
-        # pagination preserve this ordering across pages.
+        # Higher-reputation reports surface first; ties stay oldest-first. Plant edits
+        # have no weight and follow reports. The synthetic key preserves cursor ordering.
         for item in items:
-            # Invert the weight so higher weights sort first under ascending order.
             weight_key = 10**18 - max(int(item.get("weight", 0)), 0)
             item["_queue_key"] = f"{weight_key:019d}:{item['queued_at'].isoformat()}"
         paginator = QueueCursorPagination()

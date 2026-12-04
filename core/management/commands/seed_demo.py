@@ -19,7 +19,7 @@ from django.db import transaction
 
 from core.choices import PlantStatus
 from core.params import point
-from core.storage import LocalStorage, get_storage
+from core.storage import get_storage
 from plants.models import Plant
 from submissions.models import Submission
 
@@ -99,10 +99,7 @@ class Command(BaseCommand):
             def make_photo(n, rgb):
                 ext = "png"
                 key = f"submissions/{user.id}/seed/{n}.{ext}"
-                if isinstance(storage, LocalStorage):
-                    path = storage.path_for(key)
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(placeholder_png(rgb))
+                storage.write(key, placeholder_png(rgb), content_type="image/png")
                 return key
 
             n = 0

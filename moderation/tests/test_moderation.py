@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from core.tests.factories import make_moderator, make_plant, make_submission, make_user
@@ -281,20 +282,21 @@ class PlantEditDecisionTests(APITestCase):
         self.assertEqual(edit.status, "pending")   # rolled back
 
 
+@override_settings(BLOOM={**settings.BLOOM, "REPORT_HIDE_THRESHOLD": 3})
 class HiddenSubmissionModerationTests(APITestCase):
     def setUp(self):
         self.mod = make_moderator()
         self.author = make_user()
         self.submission = make_submission(user=self.author)
-        self.threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
-        self.reporter = make_user(reputation=self.threshold)
-        self.client.force_authenticate(self.reporter)
-        response = self.client.post(
-            f"/api/v1/submissions/{self.submission.id}/reports",
-            {"reason": "This does not match the plant."},
-        )
-        self.assertEqual(response.status_code, 201, response.data)
-        self.report = SubmissionReport.objects.get(pk=response.data["id"])
+        self.reports = []
+        for index, reputation in enumerate((-50, 10, 100)):
+            self.client.force_authenticate(make_user(reputation=reputation))
+            response = self.client.post(
+                f"/api/v1/submissions/{self.submission.id}/reports",
+                {"reason": f"Report {index + 1}."},
+            )
+            self.assertEqual(response.status_code, 201, response.data)
+            self.reports.append(SubmissionReport.objects.get(pk=response.data["id"]))
         self.submission.refresh_from_db()
         self.assertEqual(self.submission.status, "hidden")
         self.client.force_authenticate(self.mod)
@@ -327,10 +329,11 @@ class HiddenSubmissionModerationTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["submission"]["status"], "approved")
         self.submission.refresh_from_db()
-        self.report.refresh_from_db()
         self.assertEqual(self.submission.status, "approved")
-        self.assertEqual(self.report.status, SubmissionReport.Status.DISMISSED)
-        self.assertIsNotNone(self.report.resolved_at)
+        for report in self.reports:
+            report.refresh_from_db()
+            self.assertEqual(report.status, SubmissionReport.Status.DISMISSED)
+            self.assertIsNotNone(report.resolved_at)
         self.client.force_authenticate(None)
         self.assertEqual(
             self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200
@@ -348,10 +351,11 @@ class HiddenSubmissionModerationTests(APITestCase):
         self.assertEqual(response.data["submission"]["status"], "removed")
         self.submission.refresh_from_db()
         self.author.refresh_from_db()
-        self.report.refresh_from_db()
         self.assertEqual(self.submission.status, "removed")
         self.assertEqual(self.author.reputation, 0)
-        self.assertEqual(self.report.status, SubmissionReport.Status.REMOVED)
+        for report in self.reports:
+            report.refresh_from_db()
+            self.assertEqual(report.status, SubmissionReport.Status.REMOVED)
 
     def test_approve_is_only_for_hidden_submissions(self):
         self.client.force_authenticate(self.mod)

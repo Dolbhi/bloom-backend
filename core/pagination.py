@@ -19,8 +19,7 @@ class CursorPagination(BaseCursorPagination):
 
 
 class QueueCursorPagination(CursorPagination):
-    # Queue items carry a synthetic sort key so cursor pagination can combine
-    # report weight (highest first) with the age tie-breaker.
+    # Queue items carry a synthetic sort key for weighted priority and age tie-breaking.
     ordering = "_queue_key"
 
     def paginate_queryset(self, queryset, request, view=None):

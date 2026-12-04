@@ -28,6 +28,15 @@ def env_bool(name, default=False):
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def validate_photo_storage(storage, debug):
+    from django.core.exceptions import ImproperlyConfigured
+
+    if storage not in {"local", "s3"}:
+        raise ImproperlyConfigured("PHOTO_STORAGE must be 'local' or 's3'.")
+    if not debug and storage != "s3":
+        raise ImproperlyConfigured("PHOTO_STORAGE must be 's3' when DJANGO_DEBUG is off.")
+
+
 # --- Core -------------------------------------------------------------------
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]          # crash early if missing
@@ -240,7 +249,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.3.0",
+    "VERSION": "0.4.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -272,8 +281,7 @@ BLOOM = {
     "REVIEWER_MAX_DECLINED_PERCENT": env_int("REVIEWER_MAX_DECLINED_PERCENT", 15),
     # Contributors below this are flagged "low_reputation" in the queue (stricter review).
     "LOW_REPUTATION": env_int("LOW_REPUTATION", 0),
-    # Open report weights are summed; once they reach this total the submission is
-    # hidden from public reads until a moderator restores or removes it.
+    # Number of open user reports needed to hide a submission from public reads.
     "REPORT_HIDE_THRESHOLD": env_int("REPORT_HIDE_THRESHOLD", 3),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
@@ -289,6 +297,7 @@ BLOOM = {
 # PHOTO_STORAGE=s3    -> any S3-compatible bucket (Cloudflare R2, Supabase Storage, AWS S3).
 
 PHOTO_STORAGE = os.environ.get("PHOTO_STORAGE", "local")
+validate_photo_storage(PHOTO_STORAGE, DEBUG)
 PHOTO_MAX_BYTES = env_int("PHOTO_MAX_BYTES", 10 * 1024 * 1024)
 PHOTO_MAX_DIMENSION = env_int("PHOTO_MAX_DIMENSION", 6000)      # longest side, in pixels
 PHOTO_MAX_PIXELS = env_int("PHOTO_MAX_PIXELS", 24_000_000)      # width * height

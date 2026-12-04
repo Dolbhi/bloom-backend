@@ -1,5 +1,7 @@
+from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
+from config.settings import validate_photo_storage
 from core.storage import LocalStorage, content_type_for_key
 from core.tests.factories import TempMediaMixin
 
@@ -33,3 +35,13 @@ class ContentTypeForKeyTests(SimpleTestCase):
 
     def test_unknown_extension_is_none(self):
         self.assertIsNone(content_type_for_key("submissions/1/a.gif"))
+
+
+class PhotoStorageConfigurationTests(SimpleTestCase):
+    def test_production_requires_s3_storage(self):
+        with self.assertRaises(ImproperlyConfigured):
+            validate_photo_storage("local", debug=False)
+
+    def test_rejects_unknown_storage_backend(self):
+        with self.assertRaises(ImproperlyConfigured):
+            validate_photo_storage("cloud", debug=True)
