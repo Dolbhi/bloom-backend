@@ -6,6 +6,7 @@ from django.contrib.gis.geos import Polygon
 from django.contrib.gis.measure import D
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -122,7 +123,9 @@ class PhotoView(APIView):
             raise Http404
 
         storage = get_storage()
-        submissions = list(Submission.objects.filter(photo_key=key))
+        submissions = list(
+            Submission.objects.filter(Q(photo_key=key) | Q(photos__photo_key=key)).distinct()
+        )
         if submissions:
             if not any(s.visible_to(request.user) for s in submissions):
                 raise Http404

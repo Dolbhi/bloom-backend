@@ -7,7 +7,7 @@ from core.choices import Decision
 from core.storage import photo_url
 from moderation.services import decide_submission
 
-from .models import Submission
+from .models import Submission, SubmissionPhoto
 
 
 def _decide(modeladmin, request, queryset, decision):
@@ -27,6 +27,13 @@ def take_down(modeladmin, request, queryset):
     _decide(modeladmin, request, queryset, Decision.REMOVE)
 
 
+class SubmissionPhotoInline(admin.TabularInline):
+    model = SubmissionPhoto
+    extra = 0
+    readonly_fields = ("photo_key", "position", "created_at")
+    ordering = ("position", "created_at")
+
+
 @admin.register(Submission)
 class SubmissionAdmin(GISModelAdmin):
     list_display = ("id", "thumb", "plant", "user", "status", "revision", "bloom_start", "bloom_end", "created_at")
@@ -36,6 +43,7 @@ class SubmissionAdmin(GISModelAdmin):
     autocomplete_fields = ("plant", "user")
     readonly_fields = ("photo", "status", "revision", "created_at", "updated_at")
     actions = [take_down]
+    inlines = [SubmissionPhotoInline]
     ordering = ("-created_at",)
 
     @admin.display(description="Photo")

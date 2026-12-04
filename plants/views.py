@@ -119,7 +119,7 @@ class PlantDetailView(APIView):
             {"submission_id": s.id, "lat": s.lat, "lng": s.lng}
             for s in approved.only("id", "location").order_by("-created_at")[:LOCATIONS_LIMIT]
         ]
-        gallery = approved.select_related("user", "plant").order_by("-created_at")
+        gallery = approved.select_related("user", "plant").prefetch_related("photos").order_by("-created_at")
 
         return Response({
             "id": plant.id,
@@ -173,6 +173,7 @@ class PlantSubmissionsView(APIView):
         submissions = (
             plant.submissions.filter(status=SubmissionStatus.APPROVED)
             .select_related("plant", "user")
+            .prefetch_related("photos")
             .order_by("-created_at")
         )
         paginator = CursorPagination()
