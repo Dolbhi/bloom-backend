@@ -262,6 +262,7 @@ class PublicUserView(APIView):
                 plant__status=PlantStatus.APPROVED,
             )
             .select_related("plant", "user")
+            .prefetch_related("photos")
             .order_by("-created_at")
         )
         data["submissions"] = paginate_nested(request, approved, GallerySubmissionSerializer, {"request": request})

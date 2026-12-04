@@ -28,6 +28,10 @@ def env_bool(name, default=False):
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
 # --- Core -------------------------------------------------------------------
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]          # crash early if missing
@@ -240,7 +244,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.2.0",
+    "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -276,6 +280,9 @@ BLOOM = {
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
+    # Photos of the same plant with both coordinates within this many degrees are
+    # grouped into the oldest matching sighting instead of creating a new one.
+    "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }

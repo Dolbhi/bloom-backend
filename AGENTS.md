@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.2.0
+**Contract version:** 0.3.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -353,9 +353,25 @@ Request:
 
 For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is required. `photo_key`, `lat`, `lng`, and one `bloom_start`/`bloom_end` date range are required. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters; a `plant_id` can be used to add another sighting to an existing plant.
 
-Only one photo and one bloom window are supported. Duplicate-name detection and `client_request_id` idempotency are unimplemented.
+Only one photo is uploaded per request and one bloom window is stored. `client_request_id` idempotency is unimplemented.
 
-Response `201`: `{ "id", "status", "revision", "plant": { "id", "common_name", "status" }, "created_at" }`. New submissions are created as `approved`, and their plant is published immediately.
+**Duplicate grouping.** Before creating a sighting, the backend looks for an approved sighting of the same plant (same `plant_id`, or case-insensitive common/scientific name when using `new_plant_name`) where **both** `lat` and `lng` are within `PLANT_MATCH_DEGREES` (default `0.0001°`). If one exists, the uploaded photo is appended to the **oldest** matching sighting instead of creating a new submission. Each request is checked independently, so multiple photos are each traced against this rule. Grouping a photo does not add reputation (it is not a new sighting).
+
+Response `201` for a new submission:
+```json
+{
+  "id": "...",
+  "status": "approved",
+  "revision": 1,
+  "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
+  "created_at": "2026-11-30T04:15:00Z",
+  "grouped": false,
+  "grouped_into": null,
+  "message": null
+}
+```
+
+When the photo is grouped, `id` and `grouped_into` are the existing submission's id, `grouped` is `true`, and `message` is a user-facing notice such as `"This photo was added to the existing sighting of Golden Wattle nearby."` The frontend should show this message instead of treating the response as a newly created sighting. New submissions are created as `approved`, and their plant is published immediately.
 
 Errors: validation failures are HTTP `400`.
 
@@ -371,6 +387,10 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
   "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
   "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
+  "photos": [
+    { "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+      "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail" }
+  ],
   "lat": -37.8136,
   "lng": 144.9631,
   "bloom_start": "2026-08-01",
@@ -383,7 +403,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
 }
 ```
 
-`latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photo_url` and `thumbnail_url` are the first (primary) photo. `photos` lists every photo grouped into the sighting, oldest first. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -436,7 +456,7 @@ Response `200`:
 }
 ```
 
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`; `photos` lists every photo grouped into that sighting. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -454,6 +474,9 @@ Response (cursor-paginated):
       "plant": { "id": "...", "common_name": "Golden Wattle" },
       "photo_url": "https://...",
       "thumbnail_url": "https://...",
+      "photos": [
+        { "photo_url": "https://...", "thumbnail_url": "https://..." }
+      ],
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
@@ -672,10 +695,11 @@ PLANT_NAME_MAX:             80
 BOTANICAL_NAME_MAX:         120
 DESCRIPTION_MIN:            0
 DESCRIPTION_MAX:            2000
-MEDIA_PER_SUBMISSION_MIN:   1
-MEDIA_PER_SUBMISSION_MAX:   1
+MEDIA_PER_SUBMISSION_MIN:   1 per request
+MEDIA_PER_SUBMISSION_MAX:   unbounded via duplicate grouping
 BLOOM_WINDOWS_MIN:          1
 BLOOM_WINDOWS_MAX:          1
+PLANT_MATCH_DEGREES:        0.0001
 MAX_UPLOAD_BYTES:           10485760
 REQUIRED_APPROVALS:         not applicable (submissions publish immediately)
 TRUST_THRESHOLD:            not applicable (no automatic trusted-role promotion)
@@ -705,3 +729,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 |---|---|---|
 | 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
+| 0.3.0 | 2026-12-04 | Group duplicate photos into the oldest matching sighting, notify the submitter in the create response, and expose all grouped photos via `photos`. |
