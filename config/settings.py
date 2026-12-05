@@ -253,7 +253,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.4.1",
+    "VERSION": "0.4.2",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {

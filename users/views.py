@@ -17,6 +17,7 @@ from core.choices import PlantStatus, SubmissionStatus
 from core.permissions import IsModerator
 from core.pagination import CURSOR_PARAMETERS
 from core.serializers import paginate_nested
+from moderation.services import set_reviewer_disabled
 from submissions.models import Submission, SubmissionPhoto
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
 
@@ -232,8 +233,7 @@ class ReviewerStatusView(APIView):
         user = get_object_or_404(User, pk=pk)
         serializer = ReviewerStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user.reviewer_disabled = serializer.validated_data["disabled"]
-        user.save(update_fields=["reviewer_disabled"])
+        user = set_reviewer_disabled(user.pk, request.user, serializer.validated_data["disabled"])
         return Response({"reviewer_disabled": user.reviewer_disabled})
 
 
