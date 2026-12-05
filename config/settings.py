@@ -21,11 +21,24 @@ def env_int(name, default):
     return int(os.environ.get(name, default))
 
 
+def env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
 def env_bool(name, default=False):
     value = os.environ.get(name)
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def validate_photo_storage(storage, debug):
+    from django.core.exceptions import ImproperlyConfigured
+
+    if storage not in {"local", "s3"}:
+        raise ImproperlyConfigured("PHOTO_STORAGE must be 'local' or 's3'.")
+    if not debug and storage != "s3":
+        raise ImproperlyConfigured("PHOTO_STORAGE must be 's3' when DJANGO_DEBUG is off.")
 
 
 # --- Core -------------------------------------------------------------------
@@ -240,7 +253,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.2.1",
+    "VERSION": "0.4.2",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -272,10 +285,15 @@ BLOOM = {
     "REVIEWER_MAX_DECLINED_PERCENT": env_int("REVIEWER_MAX_DECLINED_PERCENT", 15),
     # Contributors below this are flagged "low_reputation" in the queue (stricter review).
     "LOW_REPUTATION": env_int("LOW_REPUTATION", 0),
+    # Number of open user reports needed to hide a submission from public reads.
+    "REPORT_HIDE_THRESHOLD": env_int("REPORT_HIDE_THRESHOLD", 3),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
+    # A new photo is grouped into an existing sighting when its plant name matches and both
+    # coordinates are within this many degrees (roughly 11 m north/south at Melbourne's latitude).
+    "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }
@@ -286,6 +304,7 @@ BLOOM = {
 # PHOTO_STORAGE=s3    -> any S3-compatible bucket (Cloudflare R2, Supabase Storage, AWS S3).
 
 PHOTO_STORAGE = os.environ.get("PHOTO_STORAGE", "local")
+validate_photo_storage(PHOTO_STORAGE, DEBUG)
 PHOTO_MAX_BYTES = env_int("PHOTO_MAX_BYTES", 10 * 1024 * 1024)
 PHOTO_MAX_DIMENSION = env_int("PHOTO_MAX_DIMENSION", 6000)      # longest side, in pixels
 PHOTO_MAX_PIXELS = env_int("PHOTO_MAX_PIXELS", 24_000_000)      # width * height

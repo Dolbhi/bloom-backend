@@ -19,15 +19,21 @@ class CursorPagination(BaseCursorPagination):
 
 
 class QueueCursorPagination(CursorPagination):
-    ordering = "queued_at"
+    # Queue items carry a synthetic sort key for weighted priority and age tie-breaking.
+    ordering = "_queue_key"
 
     def paginate_queryset(self, queryset, request, view=None):
         return super().paginate_queryset(CursorList(queryset), request, view)
 
     def _get_position_from_instance(self, instance, ordering):
-        if isinstance(instance, dict):
-            return instance[ordering[0].lstrip("-")].isoformat()
-        return super()._get_position_from_instance(instance, ordering)
+        return str(instance[ordering[0].lstrip("-")])
+
+    def get_paginated_response(self, data):
+        cleaned = [
+            {key: value for key, value in item.items() if not key.startswith("_")}
+            for item in data
+        ]
+        return super().get_paginated_response(cleaned)
 
 
 class CursorList(list):

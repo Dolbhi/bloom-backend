@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
@@ -17,7 +18,7 @@ from core.permissions import IsModerator
 from core.pagination import CURSOR_PARAMETERS
 from core.serializers import paginate_nested
 from moderation.services import set_reviewer_disabled
-from submissions.models import Submission
+from submissions.models import Submission, SubmissionPhoto
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
 
 from .emails import send_password_reset_email, send_verification_email
@@ -262,6 +263,7 @@ class PublicUserView(APIView):
                 plant__status=PlantStatus.APPROVED,
             )
             .select_related("plant", "user")
+            .prefetch_related(Prefetch("photos", queryset=SubmissionPhoto.objects.order_by("position", "created_at")))
             .order_by("-created_at")
         )
         data["submissions"] = paginate_nested(request, approved, GallerySubmissionSerializer, {"request": request})

@@ -29,7 +29,7 @@ QUEUE_TYPES = ("plant_edit", "report")
 
 
 class QueueView(APIView):
-    """Pending plant edits and open reports, oldest first; own content is excluded."""
+    """Pending plant edits and open reports, with high-reputation reports first."""
 
     permission_classes = [IsModerator]
 
@@ -78,6 +78,7 @@ class QueueView(APIView):
                     "thumbnail_url": photo_url(report.submission.photo_key, request),
                     "plant_name": report.submission.plant.common_name,
                     "reason": report.reason,
+                    "weight": report.weight,
                     "contributor": contributor_block(report.submission.user),
                     "created_at": report.created_at,
                     "queued_at": report.created_at,
@@ -85,7 +86,11 @@ class QueueView(APIView):
                 for report in reports
             ]
 
-        items.sort(key=lambda i: i["queued_at"])
+        # Higher-reputation reports surface first; ties stay oldest-first. Plant edits
+        # have no weight and follow reports. The synthetic key preserves cursor ordering.
+        for item in items:
+            weight_key = 10**18 - max(int(item.get("weight", 0)), 0)
+            item["_queue_key"] = f"{weight_key:019d}:{item['queued_at'].isoformat()}"
         paginator = QueueCursorPagination()
         page = paginator.paginate_queryset(items, request, view=self)
         return paginator.get_paginated_response(page)
@@ -163,6 +168,7 @@ class SubmissionReviewView(APIView):
                     "id": report.id,
                     "reason": report.reason,
                     "status": report.status,
+                    "weight": report.weight,
                     "created_at": report.created_at,
                     "resolved_at": report.resolved_at,
                 }
