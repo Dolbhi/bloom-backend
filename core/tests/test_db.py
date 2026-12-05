@@ -54,8 +54,9 @@ class SeedDemoCommandTests(TestCase):
                 self.writes.append((key, data, content_type))
 
         storage = FakeStorage()
+        out = StringIO()
         with patch("core.management.commands.seed_demo.get_storage", return_value=storage):
-            call_command("seed_demo", password="test-password", stdout=StringIO())
+            call_command("seed_demo", password="test-password", stdout=out)
 
         self.assertEqual(len(storage.writes), 24)
         self.assertTrue(all(content_type == "image/png" for _, _, content_type in storage.writes))
