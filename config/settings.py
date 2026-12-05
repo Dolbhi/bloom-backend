@@ -21,6 +21,10 @@ def env_int(name, default):
     return int(os.environ.get(name, default))
 
 
+def env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
 def env_bool(name, default=False):
     value = os.environ.get(name)
     if value is None:
@@ -240,7 +244,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.2.0",
+    "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -276,6 +280,9 @@ BLOOM = {
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
+    # A new photo is grouped into an existing sighting when its plant name matches and both
+    # coordinates are within this many degrees (roughly 11 m north/south at Melbourne's latitude).
+    "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }

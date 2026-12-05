@@ -1,8 +1,9 @@
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from core.db import lock_down_tables, unlocked_tables
 
@@ -40,3 +41,22 @@ class CheckDbCommandTests(TestCase):
         self.assertIn("RLS", text)
         self.assertIn("Database looks good", text)
         self.assertNotIn("bloom:bloom", text)   # never print the password
+
+
+class SeedDemoCommandTests(TestCase):
+    @override_settings(DEBUG=True)
+    def test_writes_demo_photos_to_configured_storage(self):
+        class FakeStorage:
+            def __init__(self):
+                self.writes = []
+
+            def write(self, key, data, content_type=None):
+                self.writes.append((key, data, content_type))
+
+        storage = FakeStorage()
+        out = StringIO()
+        with patch("core.management.commands.seed_demo.get_storage", return_value=storage):
+            call_command("seed_demo", password="test-password", stdout=out)
+
+        self.assertEqual(len(storage.writes), 24)
+        self.assertTrue(all(content_type == "image/png" for _, _, content_type in storage.writes))
