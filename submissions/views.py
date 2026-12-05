@@ -190,8 +190,20 @@ class SubmissionReportCreateView(APIView):
                 submission=submission,
                 reporter=request.user,
                 status=SubmissionReport.Status.OPEN,
-                defaults={"reason": serializer.validated_data["reason"]},
+                defaults={
+                    "reason": serializer.validated_data["reason"],
+                    "weight": max(request.user.reputation, 1),
+                },
             )
+            if created:
+                threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
+                report_count = SubmissionReport.objects.filter(
+                    submission=submission, status=SubmissionReport.Status.OPEN
+                ).count()
+                if threshold > 0 and report_count >= threshold:
+                    Submission.objects.filter(
+                        pk=submission.pk, status=SubmissionStatus.APPROVED
+                    ).update(status=SubmissionStatus.HIDDEN, updated_at=timezone.now())
         return Response(
             SubmissionReportSerializer(report).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,

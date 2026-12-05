@@ -44,7 +44,7 @@ class CheckDbCommandTests(TestCase):
 
 
 class SeedDemoCommandTests(TestCase):
-    @override_settings(DEBUG=True)
+    @override_settings(DEBUG=True, DATABASE_TARGET="local")
     def test_writes_demo_photos_to_configured_storage(self):
         class FakeStorage:
             def __init__(self):

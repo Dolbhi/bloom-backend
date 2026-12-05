@@ -495,3 +495,55 @@ class SubmissionReportTests(APITestCase):
         self.client.force_authenticate(make_user())
         self.assertEqual(self.client.post(self.url, {}).status_code, 400)
         self.assertEqual(self.client.post(self.url, {"reason": ""}).status_code, 400)
+
+
+class EqualReportTests(APITestCase):
+    def setUp(self):
+        self.author = make_user()
+        self.submission = make_submission(user=self.author)
+        self.url = f"/api/v1/submissions/{self.submission.id}/reports"
+
+    def report(self, user, reason="Needs review."):
+        self.client.force_authenticate(user)
+        return self.client.post(self.url, {"reason": reason})
+
+    def test_report_weight_snapshots_reputation_for_queue_priority(self):
+        low = make_user(reputation=-50)
+        high = make_user(reputation=25)
+        low_report = self.report(low, "Low reputation report")
+        high_report = self.report(high, "High reputation report")
+        self.assertEqual(low_report.status_code, 201, low_report.data)
+        self.assertEqual(high_report.status_code, 201, high_report.data)
+        self.assertEqual(low_report.data["weight"], 1)
+        self.assertEqual(high_report.data["weight"], 25)
+        self.assertEqual(SubmissionReport.objects.get(pk=low_report.data["id"]).weight, 1)
+
+    @override_settings(BLOOM={**settings.BLOOM, "REPORT_HIDE_THRESHOLD": 3})
+    def test_three_distinct_user_reports_hide_submission_regardless_of_reputation(self):
+        for index, reputation in enumerate((-50, 10, 100)):
+            response = self.report(make_user(reputation=reputation), f"Report {index + 1}")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data["weight"], max(reputation, 1))
+            self.submission.refresh_from_db()
+            expected_status = "hidden" if index == 2 else "approved"
+            self.assertEqual(self.submission.status, expected_status)
+
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 404)
+        self.client.force_authenticate(self.author)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+        self.client.force_authenticate(make_moderator())
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+
+    @override_settings(BLOOM={**settings.BLOOM, "REPORT_HIDE_THRESHOLD": 3})
+    def test_hidden_submission_cannot_be_reported_again(self):
+        for index in range(3):
+            self.assertEqual(
+                self.report(make_user(reputation=100 * index), f"Report {index + 1}").status_code,
+                201,
+            )
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "hidden")
+        response = self.report(make_user(), "Another report")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(SubmissionReport.objects.filter(submission=self.submission).count(), 3)

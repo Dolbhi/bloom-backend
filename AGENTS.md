@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.3.0
+**Contract version:** 0.4.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -37,7 +37,7 @@ This file is the single source of truth for the HTTP API between the Expo (React
 ### Shared enums
 
 ```
-submission_status:  approved | changes_requested | rejected | removed
+submission_status:  approved | changes_requested | rejected | removed | hidden
 review_decision:    approve | request_changes | reject | remove
 user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
@@ -412,7 +412,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -622,14 +622,14 @@ Filters are persisted on-device by FE (last used). No server endpoint is require
 
 ### 8.1 Current moderation model
 
-Submissions are published immediately as `approved`; no submission approval or assigned-review workflow exists. Moderators can remove an approved submission. Plant edits are separately queued for moderator decisions (`approve`, `request_changes`, or `reject`).
+Submissions are published immediately as `approved`; no submission approval or assigned-review workflow exists. Each distinct user's open report counts equally; reaching the configured report-count threshold changes the submission to `hidden` (public reads return `404`). Moderators manually review hidden submissions and either restore (`approve`) or remove (`remove`) them. Plant edits are separately queued for moderator decisions (`approve`, `request_changes`, or `reject`).
 
 ### 8.2 Moderator queue
 
 #### `GET /moderation/queue/?type=<plant_edit|report>&cursor=&limit=` — Owner: BE
-Auth: user with moderation access. Returns pending plant edits and open reports, oldest first; the caller's own items are excluded. The response is cursor-paginated.
+Auth: user with moderation access. Returns pending plant edits and open reports; higher-reputation reports come first, then oldest first. Plant edits follow reports. The caller's own items are excluded. The response is cursor-paginated.
 
-Plant-edit items include `type`, `id`, `plant`, `proposed_changes`, `contributor`, `created_at`, and `queued_at`. Report items include `type`, `id`, `submission_id`, `thumbnail_url`, `plant_name`, `reason`, `contributor`, `created_at`, and `queued_at`.
+Plant-edit items include `type`, `id`, `plant`, `proposed_changes`, `contributor`, `created_at`, and `queued_at`. Report items include `type`, `id`, `submission_id`, `thumbnail_url`, `plant_name`, `reason`, `weight`, `contributor`, `created_at`, and `queued_at`.
 
 Submission review assignments and the `/reviews/queue/` endpoint are unimplemented.
 
@@ -639,9 +639,11 @@ Submission review assignments and the `/reviews/queue/` endpoint are unimplement
 Auth: user with moderation access. Returns submission details, contributor data, possible duplicates, previous reviews, reports, and exact coordinates.
 
 #### `POST /moderation/submissions/{id}/decision/` — Owner: BE
-Auth: user with moderation access. This action only removes an already approved submission.
+Auth: user with moderation access. Hidden submissions can be restored with `approve` or taken down with `remove`; already approved submissions can only be taken down.
 
 Request: `{ "decision": "remove", "comment": "Optional note." }`
+
+`approve` restores a hidden submission and dismisses its open reports. `remove` marks the submission `removed` and resolves its open reports as `removed`.
 
 Response includes `submission` (`id`, `status`), `review` (`id`, `decision`, `comment`, `submission_revision`), and `reputation_changes`.
 
@@ -665,7 +667,7 @@ Auth: verified user. Rate limit: 20/hour by default per user. Only approved subm
 
 Request: `{ "reason": "Free-text reason, up to 1000 characters." }`
 
-The first open report returns `201` with `{ "id", "status", "created_at" }`. Repeating an open report by the same user returns `200` with the existing report. Generic flags on plants/users and flag-reason enums are unimplemented.
+Each distinct verified user contributes one report, regardless of reputation. The `weight` response field snapshots reporter reputation (minimum `1`) for moderation-queue priority only; it does not affect hiding. The first open report returns `201` with `{ "id", "status", "weight", "created_at" }`. Repeating an open report by the same user returns `200` with the existing report. The number of open reports is compared with `REPORT_HIDE_THRESHOLD` (default `3`); reaching it hides the submission until a moderator restores or removes it. Generic flags on plants/users and flag-reason enums are unimplemented.
 
 #### `POST /moderation/reports/{id}/dismiss/` — Owner: BE
 Auth: user with moderation access. Dismisses an open report and returns `{ "id", "status", "resolved_at" }`. Removing a reported submission also resolves its open reports.
@@ -681,7 +683,7 @@ User suspension, unsuspension, appeals, moderation audit logs, generic flag reso
 
 ### 8.7 Reputation
 
-The backend exposes `reputation` as an integer and it may be negative. Values are configured in backend settings. By default, approved submissions add 10, removed submissions reverse the associated approval reputation, approved/rejected plant edits add/subtract 5, and completed moderator decisions add 2 to the moderator.
+The backend exposes `reputation` as an integer and it may be negative. Values are configured in backend settings. By default, approved submissions add 10, removed submissions reverse the associated approval reputation, approved/rejected plant edits add/subtract 5, and completed moderator decisions add 2 to the moderator. Submission-report reputation snapshots prioritize the moderator queue but do not change the report count used for hiding.
 
 Metric-based moderation access defaults to reputation at least 100, at least 20 decided submissions, and a declined-submission percentage below 15. There is no automatic `trusted` role promotion or `TRUST_THRESHOLD`.
 
@@ -716,6 +718,7 @@ BLOOM_WINDOWS_MAX:          1
 PLANT_MATCH_DEGREES:        0.0001
 MAX_UPLOAD_BYTES:           10485760
 REQUIRED_APPROVALS:         not applicable (submissions publish immediately)
+REPORT_HIDE_THRESHOLD:      3 (open report count)
 TRUST_THRESHOLD:            not applicable (no automatic trusted-role promotion)
 ACCESS_TOKEN_TTL:           15m
 REFRESH_TOKEN_TTL:          30d
@@ -745,3 +748,5 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
 | 0.2.1 | 2026-12-04 | Document plant aggregation: new-plant submissions reuse the earliest sighting's plant when names match and coordinates are within 0.0001 degrees. |
 | 0.3.0 | 2026-12-04 | Group matching photos into the earliest existing submission; add submission `photos`, `grouped`, and `message` response fields. |
+| 0.4.0 | 2026-12-04 | Weighted submission reports, `hidden` submission status, and manual moderator restore/remove decisions. |
+| 0.4.1 | 2026-12-04 | Submission reports count equally toward hiding; reporter reputation remains a queue-priority signal. |

@@ -354,7 +354,7 @@ class SubmissionReportCreateSerializer(serializers.Serializer):
 class SubmissionReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = SubmissionReport
-        fields = ["id", "status", "created_at"]
+        fields = ["id", "status", "weight", "created_at"]
 
 
 # --- Uploads ----------------------------------------------------------------

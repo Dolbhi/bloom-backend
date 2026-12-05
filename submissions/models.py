@@ -112,6 +112,8 @@ class SubmissionReport(models.Model):
         related_name="submission_reports",
     )
     reason = models.CharField(max_length=1000)
+    # Reputation snapshot used to prioritize the moderation queue, not to hide submissions.
+    weight = models.IntegerField(default=1)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
