@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.4.2
+**Contract version:** 0.5.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -545,15 +545,68 @@ Response `200`:
 ### 6.5 Caching
 There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
 
-### 6.6 Notification preferences and push
+### 6.6 Push devices and notifications
+
+Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
-**Unimplemented.** No device registration or push-token storage is available.
+Auth: bearer. Registers or refreshes the caller's Expo push token.
+
+Request:
+```json
+{ "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]", "platform": "ios" }
+```
+
+`platform` is `ios` or `android`. Tokens are unique: registering the same token again updates its owner and platform instead of creating a duplicate.
+
+Response `201` when created, `200` when updated:
+```json
+{
+  "id": "...",
+  "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+  "platform": "ios",
+  "created_at": "2026-12-06T04:15:00Z",
+  "updated_at": "2026-12-06T04:15:00Z"
+}
+```
 
 #### `DELETE /devices/{device_id}/` — Owner: BE
-**Unimplemented.** No device endpoint is available.
+Auth: bearer. Deletes one of the caller's devices. Response `204`. Returns `404` for another user's device.
 
-Notification preference reads and updates are unimplemented. Notifications and push delivery are also unimplemented.
+#### `GET /notifications/?unread=<bool>&cursor=&limit=` — Owner: BE
+Auth: bearer. Returns the caller's active notifications, newest first, cursor-paginated. Notifications that are expired or dismissed are excluded. `unread` is optional; `true` returns only unread items, `false` only read ones.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "kind": "bloom_alert",
+      "title": "Golden Wattle is blooming near you",
+      "body": "Sightings are starting within 5 km of your saved location.",
+      "data": { "plant_id": "..." },
+      "created_at": "2026-12-06T04:15:00Z",
+      "expires_at": "2026-12-13T04:15:00Z",
+      "read_at": null,
+      "dismissed_at": null,
+      "is_read": false
+    }
+  ]
+}
+```
+
+`kind` is `bloom_alert`, `hay_fever_alert`, or `system`.
+
+#### `POST /notifications/{id}/read/` — Owner: BE
+Auth: bearer. Marks a notification read. Idempotent. Returns the notification object; `read_at` is set the first time.
+
+#### `POST /notifications/{id}/dismiss/` — Owner: BE
+Auth: bearer. Marks a notification dismissed. Idempotent. Returns the notification object; dismissed notifications no longer appear in the list.
+
+Both action endpoints return `404` for another user's notification. Notifications expire after `NOTIFICATION_TTL_DAYS` (default 7). `python manage.py purge_notifications` deletes expired and dismissed rows, optionally with `--dry-run`.
 
 ---
 
@@ -689,7 +742,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notification storage, delivery, list/read endpoints, and push support are unimplemented.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
 
@@ -767,6 +820,8 @@ MAP_CLUSTER_ZOOM:           unimplemented
 MAP_MAX_POINTS:             500 sightings
 PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
+NOTIFICATION_TTL_DAYS:      7
+NOTIFICATION_TITLE_MAX:     120
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -791,3 +846,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.4.0 | 2026-12-04 | Weighted submission reports, `hidden` submission status, and manual moderator restore/remove decisions. |
 | 0.4.1 | 2026-12-04 | Submission reports count equally toward hiding; reporter reputation remains a queue-priority signal. |
 | 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
+| 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
