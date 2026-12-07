@@ -6,6 +6,7 @@ from django.contrib.gis.geos import Polygon
 from django.contrib.gis.measure import D
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -122,7 +123,9 @@ class PhotoView(APIView):
             raise Http404
 
         storage = get_storage()
-        submissions = list(Submission.objects.filter(photo_key=key))
+        submissions = list(
+            Submission.objects.filter(Q(photo_key=key) | Q(photos__photo_key=key)).distinct()
+        )
         if submissions:
             if not any(s.visible_to(request.user) for s in submissions):
                 raise Http404
@@ -157,7 +160,10 @@ class SubmissionCreateView(APIView):
         serializer = SubmissionWriteSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         submission = serializer.save()
-        return Response(SubmissionCreatedSerializer(submission).data, status=status.HTTP_201_CREATED)
+        return Response(
+            SubmissionCreatedSerializer(submission, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class SubmissionReportCreateView(APIView):
@@ -184,8 +190,20 @@ class SubmissionReportCreateView(APIView):
                 submission=submission,
                 reporter=request.user,
                 status=SubmissionReport.Status.OPEN,
-                defaults={"reason": serializer.validated_data["reason"]},
+                defaults={
+                    "reason": serializer.validated_data["reason"],
+                    "weight": max(request.user.reputation, 1),
+                },
             )
+            if created:
+                threshold = settings.BLOOM["REPORT_HIDE_THRESHOLD"]
+                report_count = SubmissionReport.objects.filter(
+                    submission=submission, status=SubmissionReport.Status.OPEN
+                ).count()
+                if threshold > 0 and report_count >= threshold:
+                    Submission.objects.filter(
+                        pk=submission.pk, status=SubmissionStatus.APPROVED
+                    ).update(status=SubmissionStatus.HIDDEN, updated_at=timezone.now())
         return Response(
             SubmissionReportSerializer(report).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
