@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.6.0
+**Contract version:** 0.6.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -400,6 +400,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
       "created_at": "2026-11-30T04:15:00Z"
     }
   ],
+  "contributor_count": 2,
   "lat": -37.8136,
   "lng": 144.9631,
   "bloom_start": "2026-08-01",
@@ -412,7 +413,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -469,6 +470,8 @@ Response `200`:
     "forecast_until": "2026-03-28",
     "historical_reference": { "year": 2025, "first_bloom": "2025-03-14" }
   },
+  "submission_count": 5,
+  "contributor_count": 4,
   "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
   "submissions": {
     "next": null,
@@ -477,7 +480,7 @@ Response `200`:
   }
 }
 ```
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
+`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
 
 The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
@@ -505,6 +508,7 @@ Response (cursor-paginated):
           "created_at": "2026-02-10T00:00:00Z"
         }
       ],
+      "contributor_count": 1,
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
@@ -870,3 +874,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
 | 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
 | 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
+| 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |

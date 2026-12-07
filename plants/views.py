@@ -116,6 +116,17 @@ class PlantDetailView(APIView):
         if hero is None or hero.status != SubmissionStatus.APPROVED:
             hero = approved.order_by("created_at").first()
 
+        submission_count = approved.count()
+        contributor_ids = set(approved.values_list("user_id", flat=True))
+        contributor_ids.update(
+            SubmissionPhoto.objects.filter(
+                submission__plant_id=plant.id,
+                submission__status=SubmissionStatus.APPROVED,
+                user_id__isnull=False,
+            ).values_list("user_id", flat=True)
+        )
+        contributor_count = len(contributor_ids)
+
         locations = [
             {"submission_id": s.id, "lat": s.lat, "lng": s.lng}
             for s in approved.only("id", "location").order_by("-created_at")[:LOCATIONS_LIMIT]
@@ -134,6 +145,8 @@ class PlantDetailView(APIView):
             "status": plant.status,
             "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
             "prediction": public(predict_for_plant(plant, lat, lng)),
+            "submission_count": submission_count,
+            "contributor_count": contributor_count,
             "locations": locations,
             "submissions": paginate_nested(request, gallery, GallerySubmissionSerializer, {"request": request}),
         })

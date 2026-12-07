@@ -391,6 +391,17 @@ class VisibilityTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.data["latest_review"])
 
+    def test_detail_reports_number_of_photo_contributors(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=s, user=make_user(), photo_key="second.jpg", position=1)
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 2)
+
 
 class ResubmitTests(TempMediaMixin, APITestCase):
     def setUp(self):
