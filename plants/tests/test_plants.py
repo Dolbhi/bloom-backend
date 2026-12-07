@@ -111,6 +111,22 @@ class DetailTests(APITestCase):
         self.assertEqual(res.data["contributor_count"], 2)
         self.assertEqual(res.data["submissions"]["results"][0]["contributor_count"], 2)
 
+    def test_detail_counts_distinct_contributors_across_sightings(self):
+        plant = make_plant()
+        first_user = make_user()
+        shared_user = make_user()
+        first = make_submission(user=first_user, plant=plant)
+        second = make_submission(user=shared_user, plant=plant)
+        SubmissionPhoto.objects.create(submission=first, user=shared_user, photo_key="shared.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=second, user=shared_user, photo_key="other.jpg", position=0)
+        make_submission(plant=plant, user=make_user(), status="removed")
+
+        res = self.client.get(f"/api/v1/plants/{plant.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["submission_count"], 2)
+        self.assertEqual(res.data["contributor_count"], 2)
+
     def test_standalone_plant_submissions_are_cursor_paginated(self):
         plant = make_plant()
         submissions = [make_submission(plant=plant) for _ in range(3)]
