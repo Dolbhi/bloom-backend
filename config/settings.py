@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "plants",
     "submissions",
     "moderation",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -261,6 +262,7 @@ SPECTACULAR_SETTINGS = {
         "PlantStatusEnum": "core.choices.PlantStatus",
         "SubmissionStatusEnum": "core.choices.SubmissionStatus",
         "SubmissionReportStatusEnum": "submissions.models.SubmissionReport.Status",
+        "NotificationKindEnum": "notifications.models.Notification.Kind",
     },
 }
 
@@ -308,6 +310,8 @@ BLOOM = {
     "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
+    # Notifications disappear from the list after this many days.
+    "NOTIFICATION_TTL_DAYS": env_int("NOTIFICATION_TTL_DAYS", 7),
 }
 
 # --- Photo storage ----------------------------------------------------------

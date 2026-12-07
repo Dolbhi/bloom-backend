@@ -21,6 +21,8 @@ from core.exceptions import Conflict, UnprocessableEntity
 from plants.models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 from submissions.models import Submission, SubmissionReport
 
+from notifications.services import notify_submission_reviewed
+
 from .models import ModerationLog, ReputationEvent, Review
 
 Reason = ReputationEvent.Reason
@@ -134,6 +136,7 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
             decision=decision,
             comment=(comment or "").strip(),
         )
+        notify_submission_reviewed(submission, review)
 
         changes = []
         resolved_at = timezone.now()

@@ -47,6 +47,7 @@ api_v1 = [
     path("submissions", SubmissionCreateView.as_view(), name="submissions-create"),
     path("submissions/", include("submissions.urls")),
     path("moderation/", include("moderation.urls")),
+    path("", include("notifications.urls")),
 ]
 
 urlpatterns = [

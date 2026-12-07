@@ -764,7 +764,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
 
