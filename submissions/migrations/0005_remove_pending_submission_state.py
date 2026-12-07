@@ -14,6 +14,10 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(delete_pending_submissions, migrations.RunPython.noop),
+        migrations.RunSQL(
+            "SET CONSTRAINTS ALL IMMEDIATE",
+            reverse_sql=migrations.RunSQL.noop,
+        ),
         migrations.RemoveIndex(
             model_name="submission",
             name="submission_pending_idx",

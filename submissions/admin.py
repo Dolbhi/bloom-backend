@@ -7,7 +7,14 @@ from core.choices import Decision
 from core.storage import photo_url
 from moderation.services import decide_submission
 
-from .models import Submission
+from .models import Submission, SubmissionPhoto
+
+
+class SubmissionPhotoInline(admin.TabularInline):
+    model = SubmissionPhoto
+    extra = 0
+    readonly_fields = ("id", "created_at")
+    fields = ("photo_key", "user", "position", "created_at")
 
 
 def _decide(modeladmin, request, queryset, decision):
@@ -22,9 +29,14 @@ def _decide(modeladmin, request, queryset, decision):
         modeladmin.message_user(request, f"{decision}: {done} submission(s).", messages.SUCCESS)
 
 
-@admin.action(description="Take down selected public submissions")
+@admin.action(description="Take down selected public or hidden submissions")
 def take_down(modeladmin, request, queryset):
     _decide(modeladmin, request, queryset, Decision.REMOVE)
+
+
+@admin.action(description="Restore selected hidden submissions")
+def restore(modeladmin, request, queryset):
+    _decide(modeladmin, request, queryset, Decision.APPROVE)
 
 
 @admin.register(Submission)
@@ -35,8 +47,9 @@ class SubmissionAdmin(GISModelAdmin):
     list_select_related = ("plant", "user")
     autocomplete_fields = ("plant", "user")
     readonly_fields = ("photo", "status", "revision", "created_at", "updated_at")
-    actions = [take_down]
+    actions = [take_down, restore]
     ordering = ("-created_at",)
+    inlines = [SubmissionPhotoInline]
 
     @admin.display(description="Photo")
     def thumb(self, obj):

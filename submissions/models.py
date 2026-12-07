@@ -62,6 +62,39 @@ class Submission(models.Model):
         return bool(user and user.is_authenticated and (self.user_id == user.id or is_moderator(user)))
 
 
+class SubmissionPhoto(models.Model):
+    """Every photo attached to a sighting. The first one is also Submission.photo_key."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    submission = models.ForeignKey(Submission, on_delete=models.CASCADE, related_name="photos")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="submission_photos",
+    )
+    photo_key = models.CharField(max_length=255)
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["submission", "photo_key"],
+                name="submission_photo_unique_key",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["submission", "position"], name="submission_photo_order_idx"),
+            models.Index(fields=["photo_key"], name="submission_photo_key_idx"),
+        ]
+
+    def __str__(self):
+        return f"Photo #{self.pk} on submission #{self.submission_id}"
+
+
 class SubmissionReport(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
@@ -79,6 +112,8 @@ class SubmissionReport(models.Model):
         related_name="submission_reports",
     )
     reason = models.CharField(max_length=1000)
+    # Reputation snapshot used to prioritize the moderation queue, not to hide submissions.
+    weight = models.IntegerField(default=1)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
