@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.5.0
+**Contract version:** 0.6.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -450,11 +450,24 @@ Response `200`:
   "status": "approved",
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "prediction": {
-    "start": "08-01",
-    "end": "09-30",
+    "method": "thermal_time",
+    "start": "03-12",
+    "end": "03-20",
     "based_on": 5,
-    "bloom_status": "blooming_now",
-    "summary": "Usually blooms Aug 1 to Sep 30 (5 sightings)"
+    "bloom_status": "blooming_soon",
+    "starts_in_days": 9,
+    "summary": "Thermal-time model predicts blooming early Mar to late Mar (GDD 250 at base 10°C, 5 sightings)",
+    "confidence": 0.76,
+    "confidence_label": "high",
+    "gdd_base_temp_c": 10.0,
+    "gdd_threshold": 250.0,
+    "gdd_accumulated": 180.0,
+    "bloom_duration_days": 9,
+    "chill_units_required": 500.0,
+    "chill_units_accumulated": 512.0,
+    "dormancy_break": "2026-08-15",
+    "forecast_until": "2026-03-28",
+    "historical_reference": { "year": 2025, "first_bloom": "2025-03-14" }
   },
   "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
   "submissions": {
@@ -464,8 +477,9 @@ Response `200`:
   }
 }
 ```
+`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
 
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -509,7 +523,15 @@ Response (cursor-paginated):
 
 ### 6.1 Bloom prediction
 
-There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction based on the circular mean of approved submission start and end dates. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius. The response includes `start`, `end`, `based_on`, `bloom_status`, and `summary`; it may include `starts_in_days`.
+There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius and provide the weather location when present.
+
+- **Thermal-time model.** When a plant has `gdd_base_temp_c` and `gdd_threshold`, the backend accumulates growing degree days since dormancy break using daily min/max temperatures from Open-Meteo. If the plant also has `chill_units_required`, the Utah chill-units model is used first to find when dormancy breaks. Forecast temperatures cover the near future; beyond that the model blends in historical climatology. The first day the GDD threshold is reached becomes `start`, and `end` is `start` plus the species bloom duration. `method` is `thermal_time` or `chill_gdd`.
+- **Historical fallback.** Plants without thermal parameters, or plants whose thermal prediction would fall beyond the climate horizon (or whose weather is unavailable), use the circular mean of approved sighting windows. `method` is `historical`; `fallback_reason` explains a fallback, and the summary uses the most recent year's first sighting when available.
+- **Confidence.** `confidence` is a number from `0` to `1`; `confidence_label` is `low`, `medium`, or `high`.
+
+The response always includes `method`, `start`, `end`, `based_on`, `bloom_status`, `summary`, `confidence`, and `confidence_label`. `starts_in_days` is present when the window is upcoming. `historical_reference` (`year`, `first_bloom`) is included when sightings exist. Thermal fields are optional and present only when applicable.
+
+Species parameters (`gdd_base_temp_c`, `gdd_threshold`, `bloom_duration_days`, `chill_units_required`) are stored on the plant and currently managed through Django admin; they are not accepted by the plant-edit API.
 
 ### 6.2 Seasonal calendar
 
@@ -847,3 +869,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.4.1 | 2026-12-04 | Submission reports count equally toward hiding; reporter reputation remains a queue-priority signal. |
 | 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
 | 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
+| 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |

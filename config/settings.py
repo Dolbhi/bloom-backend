@@ -75,7 +75,6 @@ INSTALLED_APPS = [
     "plants",
     "submissions",
     "moderation",
-    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -254,7 +253,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.5.0",
+    "VERSION": "0.4.2",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -290,6 +289,18 @@ BLOOM = {
     "REPORT_HIDE_THRESHOLD": env_int("REPORT_HIDE_THRESHOLD", 3),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
+    # Thermal-time bloom prediction (GDD + Utah chill units). Weather comes from Open-Meteo.
+    "WEATHER_ENABLED": env_bool("BLOOM_WEATHER_ENABLED", True),
+    "WEATHER_TIMEOUT_SECONDS": env_int("BLOOM_WEATHER_TIMEOUT_SECONDS", 10),
+    "WEATHER_CACHE_SECONDS": env_int("BLOOM_WEATHER_CACHE_SECONDS", 6 * 60 * 60),
+    "CLIMATOLOGY_CACHE_SECONDS": env_int("BLOOM_CLIMATOLOGY_CACHE_SECONDS", 30 * 24 * 60 * 60),
+    "CLIMATOLOGY_YEARS": env_int("BLOOM_CLIMATOLOGY_YEARS", 5),
+    "FORECAST_DAYS": env_int("BLOOM_FORECAST_DAYS", 16),
+    "ARCHIVE_LAG_DAYS": env_int("BLOOM_ARCHIVE_LAG_DAYS", 5),
+    # Predictions further away than this use the historical-sighting fallback instead.
+    "MAX_PREDICTION_DAYS": env_int("BLOOM_MAX_PREDICTION_DAYS", 120),
+    "PREDICTION_CACHE_SECONDS": env_int("BLOOM_PREDICTION_CACHE_SECONDS", 6 * 60 * 60),
+    "DEFAULT_BLOOM_DURATION_DAYS": env_int("BLOOM_DEFAULT_DURATION_DAYS", 14),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
     # A new photo is grouped into an existing sighting when its plant name matches and both
@@ -298,11 +309,6 @@ BLOOM = {
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }
-
-# --- Notifications ----------------------------------------------------------
-# Notifications are deliberately short-lived. `manage.py purge_notifications`
-# removes expired and dismissed rows so the table does not grow forever.
-NOTIFICATION_TTL_DAYS = env_int("NOTIFICATION_TTL_DAYS", 7)
 
 # --- Photo storage ----------------------------------------------------------
 # PHOTO_STORAGE=local -> files saved under MEDIA_ROOT and served by Django (local dev only;

@@ -133,7 +133,7 @@ class PlantDetailView(APIView):
             "description": plant.description,
             "status": plant.status,
             "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
-            "prediction": public(predict_for_plant(plant.id, lat, lng)),
+            "prediction": public(predict_for_plant(plant, lat, lng)),
             "locations": locations,
             "submissions": paginate_nested(request, gallery, GallerySubmissionSerializer, {"request": request}),
         })
