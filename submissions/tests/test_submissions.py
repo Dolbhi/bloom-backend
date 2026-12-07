@@ -391,6 +391,38 @@ class VisibilityTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.data["latest_review"])
 
+    def test_detail_reports_number_of_photo_contributors(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=s, user=make_user(), photo_key="second.jpg", position=1)
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 2)
+
+    def test_detail_counts_duplicate_photo_users_once(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="second.jpg", position=1)
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 1)
+
+    def test_detail_counts_legacy_submission_owner_as_contributor(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        self.assertFalse(s.photos.exists())
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 1)
+
 
 class ResubmitTests(TempMediaMixin, APITestCase):
     def setUp(self):

@@ -43,12 +43,28 @@ class SubmissionPhotoReadSerializer(serializers.Serializer):
 
 
 class SubmissionPhotosMixin:
-    @extend_schema_field(SubmissionPhotoReadSerializer(many=True))
-    def get_photos(self, obj):
-        request = self.context.get("request")
+    def _photos_for(self, obj):
         photos = getattr(obj, "ordered_photos", None)
         if photos is None:
             photos = list(obj.photos.all())
+        return photos
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_contributor_count(self, obj):
+        """Distinct users who uploaded a photo to this sighting, including the submitter.
+
+        For submissions predating SubmissionPhoto, the submitter is the implicit uploader
+        of the legacy photo_key. This also keeps count semantics stable for partially
+        migrated or test-created submissions that have no photo rows.
+        """
+        user_ids = {photo.user_id for photo in self._photos_for(obj) if photo.user_id}
+        user_ids.add(obj.user_id)
+        return len(user_ids)
+
+    @extend_schema_field(SubmissionPhotoReadSerializer(many=True))
+    def get_photos(self, obj):
+        request = self.context.get("request")
+        photos = self._photos_for(obj)
         if not photos:
             # Older rows (and test factories) predate SubmissionPhoto; fall back to the primary key.
             return [{
@@ -67,6 +83,7 @@ class SubmissionPhotosMixin:
 
 class _SubmissionRead(SubmissionPhotosMixin, serializers.ModelSerializer):
     photos = serializers.SerializerMethodField()
+    contributor_count = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     thumbnail_url = serializers.SerializerMethodField()
     lat = serializers.FloatField(read_only=True)
@@ -89,8 +106,9 @@ class MySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "status", "revision", "lat", "lng",
-                  "bloom_start", "bloom_end", "description", "latest_review", "created_at", "updated_at"]
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count", "status", "revision",
+                  "lat", "lng", "bloom_start", "bloom_end", "description", "latest_review", "created_at",
+                  "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -105,8 +123,8 @@ class GallerySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "bloom_start", "bloom_end", "contributor",
-                  "created_at"]
+        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count", "bloom_start",
+                  "bloom_end", "contributor", "created_at"]
 
 
 class SubmissionDetailSerializer(_SubmissionRead):
@@ -116,9 +134,9 @@ class SubmissionDetailSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "photos", "lat", "lng",
-                  "bloom_start", "bloom_end", "description", "contributor", "latest_review", "created_at",
-                  "updated_at"]
+        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count",
+                  "lat", "lng", "bloom_start", "bloom_end", "description", "contributor", "latest_review",
+                  "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
