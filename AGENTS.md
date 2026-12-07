@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.6.1
+**Contract version:** 0.6.2
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -405,6 +405,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
       "created_at": "2026-11-30T04:15:00Z"
     }
   ],
+  "contributor_count": 2,
   "lat": -37.8136,
   "lng": 144.9631,
   "bloom_start": "2026-08-01",
@@ -418,7 +419,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -479,6 +480,8 @@ Response `200`:
     "forecast_until": "2026-03-28",
     "historical_reference": { "year": 2025, "first_bloom": "2025-03-14" }
   },
+  "submission_count": 5,
+  "contributor_count": 4,
   "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
   "submissions": {
     "next": null,
@@ -487,7 +490,7 @@ Response `200`:
   }
 }
 ```
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
+`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
 
 `family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
 
@@ -517,6 +520,7 @@ Response (cursor-paginated):
           "created_at": "2026-02-10T00:00:00Z"
         }
       ],
+      "contributor_count": 1,
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
@@ -915,4 +919,5 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
 | 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
 | 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
-| 0.6.1 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
+| 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |
+| 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |

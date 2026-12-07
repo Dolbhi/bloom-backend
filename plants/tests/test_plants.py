@@ -5,6 +5,7 @@ from rest_framework.test import APITestCase
 
 from core.tests.factories import make_moderator, make_plant, make_submission, make_user
 from plants.models import PlantEdit
+from submissions.models import SubmissionPhoto
 
 
 class PlantListTests(APITestCase):
@@ -97,6 +98,40 @@ class DetailTests(APITestCase):
         self.assertEqual(len(res.data["locations"]), 3)
         self.assertEqual(len(res.data["submissions"]["results"]), 3)
         self.assertIsNotNone(res.data["hero_photo_url"])
+
+    def test_detail_includes_submission_and_contributor_counts(self):
+        plant = make_plant()
+        submitter = make_user()
+        second_contributor = make_user()
+        sighting = make_submission(user=submitter, plant=plant)
+        SubmissionPhoto.objects.create(submission=sighting, user=submitter, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(
+            submission=sighting, user=second_contributor, photo_key="second.jpg", position=1
+        )
+        make_submission(plant=plant, status="removed")   # removed sightings are not counted
+
+        res = self.client.get(f"/api/v1/plants/{plant.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["submission_count"], 1)
+        self.assertEqual(res.data["contributor_count"], 2)
+        self.assertEqual(res.data["submissions"]["results"][0]["contributor_count"], 2)
+
+    def test_detail_counts_distinct_contributors_across_sightings(self):
+        plant = make_plant()
+        first_user = make_user()
+        shared_user = make_user()
+        first = make_submission(user=first_user, plant=plant)
+        second = make_submission(user=shared_user, plant=plant)
+        SubmissionPhoto.objects.create(submission=first, user=shared_user, photo_key="shared.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=second, user=shared_user, photo_key="other.jpg", position=0)
+        make_submission(plant=plant, user=make_user(), status="removed")
+
+        res = self.client.get(f"/api/v1/plants/{plant.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["submission_count"], 2)
+        self.assertEqual(res.data["contributor_count"], 2)
 
     def test_standalone_plant_submissions_are_cursor_paginated(self):
         plant = make_plant()

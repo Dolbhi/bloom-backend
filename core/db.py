@@ -10,15 +10,16 @@ Locally it's harmless and keeps the dev database behaving like Supabase.
 """
 from django.db import connections
 
-# Our tables in "public": owned by the user Django connects as, RLS still off,
-# and not part of an extension (e.g. PostGIS's spatial_ref_sys, which we must not touch).
+# Our tables in "public": RLS is still off and they are not part of an extension
+# (e.g. PostGIS's spatial_ref_sys, which we must not touch). We intentionally do not
+# compare table ownership to current_user: Supabase pooler roles can differ from the
+# role that owns tables, even though Django may have permission to manage both.
 UNLOCKED_TABLES_SQL = """
     SELECT c.relname
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relkind IN ('r', 'p')
-      AND pg_get_userbyid(c.relowner) = current_user
       AND NOT c.relrowsecurity
       AND NOT EXISTS (
           SELECT 1 FROM pg_depend d
