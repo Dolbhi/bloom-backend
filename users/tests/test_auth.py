@@ -1,3 +1,4 @@
+from django.core import mail
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
@@ -162,6 +163,34 @@ class MeTests(APITestCase):
         self.assertEqual(user.display_name, "Bev")
         self.assertEqual(user.reputation, 0)
         self.assertEqual(user.role, "user")
+
+    def test_change_email_sends_verification_and_unverifies_account(self):
+        user = make_user()
+        self.client.force_authenticate(user)
+
+        res = self.client.patch("/api/v1/users/me", {"email": "New.Address@example.com"})
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["email"], "new.address@example.com")
+        self.assertFalse(res.data["is_email_verified"])
+        user.refresh_from_db()
+        self.assertEqual(user.email, "new.address@example.com")
+        self.assertFalse(user.is_email_verified)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["new.address@example.com"])
+
+    def test_change_email_rejects_case_insensitive_duplicate(self):
+        user = make_user()
+        other = make_user()
+        self.client.force_authenticate(user)
+
+        res = self.client.patch("/api/v1/users/me", {"email": other.email.upper()})
+
+        self.assertEqual(res.status_code, 409)
+        user.refresh_from_db()
+        self.assertNotEqual(user.email.casefold(), other.email.casefold())
+        self.assertTrue(user.is_email_verified)
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_reputation_threshold_unlocks_review(self):
         from django.conf import settings

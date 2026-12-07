@@ -211,9 +211,12 @@ class MeView(APIView):
 
     @extend_schema(request=UserSerializer, responses=UserSerializer, tags=["users"])
     def patch(self, request):
+        previous_email = request.user.email
         serializer = UserSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        user = serializer.save()
+        if user.email.casefold() != previous_email.casefold():
+            send_verification_email(user)
         return Response(self._payload(request))
 
 

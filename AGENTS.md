@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.6.2
+**Contract version:** 0.6.3
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -279,10 +279,10 @@ Response `200`:
 ### 3.10 `PATCH /users/me/` — Owner: BE
 Auth: bearer.
 
-Request: `{ "display_name": "Jane D." }`
+Request: `{ "display_name": "Jane D.", "email": "jane.d@example.com" }` (send only the fields being changed).
 Response `200`: updated user object (same shape as 3.9).
 
-Changing `notification_preferences` is currently unimplemented; do not send that field.
+Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Changing `notification_preferences` is currently unimplemented; do not send that field.
 
 ### 3.11 `POST /users/me/password/` — Owner: BE
 **Unimplemented.** No backend route is available.
@@ -921,3 +921,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
 | 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |
 | 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
+| 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
