@@ -25,12 +25,18 @@ class PlantListTests(APITestCase):
                     "common_name": "Golden Wattle",
                     "scientific_name": "Acacia pycnantha",
                     "description": "Golden flowers",
+                    "family": "",
+                    "growth_habit": None,
+                    "flowering_months": [],
                 },
                 {
                     "id": str(second.id),
                     "common_name": "Silver Wattle",
                     "scientific_name": "Acacia dealbata",
                     "description": "Silver flowers",
+                    "family": "",
+                    "growth_habit": None,
+                    "flowering_months": [],
                 },
             ],
         )

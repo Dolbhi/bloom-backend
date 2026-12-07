@@ -9,9 +9,10 @@ from .models import Plant, PlantEdit
 
 @admin.register(Plant)
 class PlantAdmin(admin.ModelAdmin):
-    list_display = ("id", "common_name", "scientific_name", "status", "created_by", "created_at")
-    list_filter = ("status",)
-    search_fields = ("common_name", "scientific_name")
+    list_display = ("id", "common_name", "scientific_name", "family", "growth_habit", "status", "created_by",
+                    "created_at")
+    list_filter = ("status", "growth_habit")
+    search_fields = ("common_name", "scientific_name", "family")
     raw_id_fields = ("created_by", "hero_submission")
     readonly_fields = ("created_at", "updated_at")
     fieldsets = (

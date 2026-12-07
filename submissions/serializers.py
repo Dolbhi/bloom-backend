@@ -8,7 +8,13 @@ from core.choices import PlantStatus, SubmissionStatus
 from core.images import ImageValidationError, validate_and_scrub
 from core.params import point
 from core.permissions import is_moderator
-from core.serializers import ContributorSerializer, PlantMiniSerializer, PlantMiniStatusSerializer, ReviewMiniSerializer
+from core.serializers import (
+    ContributorSerializer,
+    PhotoCreditSerializer,
+    PlantMiniSerializer,
+    PlantMiniStatusSerializer,
+    ReviewMiniSerializer,
+)
 from core.storage import content_type_for_key, get_storage, key_belongs_to, photo_url
 from moderation.models import ReputationEvent, Review
 from moderation.services import add_reputation
@@ -120,23 +126,25 @@ class GallerySubmissionSerializer(_SubmissionRead):
 
     plant = PlantMiniSerializer()
     contributor = ContributorSerializer(source="user")
+    photo_credit = PhotoCreditSerializer(read_only=True, allow_null=True)
 
     class Meta:
         model = Submission
         fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count", "bloom_start",
-                  "bloom_end", "contributor", "created_at"]
+                  "bloom_end", "contributor", "photo_credit", "created_at"]
 
 
 class SubmissionDetailSerializer(_SubmissionRead):
     plant = PlantMiniStatusSerializer()
     contributor = ContributorSerializer(source="user")
+    photo_credit = PhotoCreditSerializer(read_only=True, allow_null=True)
     latest_review = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
         fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count",
-                  "lat", "lng", "bloom_start", "bloom_end", "description", "contributor", "latest_review",
-                  "created_at", "updated_at"]
+                  "lat", "lng", "bloom_start", "bloom_end", "description", "contributor", "photo_credit",
+                  "latest_review", "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):

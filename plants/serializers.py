@@ -1,8 +1,14 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 
 FIELD_LIMITS = {"common_name": 80, "scientific_name": 120, "description": 5000}
+
+
+def months_out(months):
+    """[8, 9] -> ["08", "09"]: the zero-padded month strings the API uses everywhere."""
+    return [f"{m:02d}" for m in sorted(months or [])]
 
 
 class PlantSearchSerializer(serializers.ModelSerializer):
@@ -12,9 +18,16 @@ class PlantSearchSerializer(serializers.ModelSerializer):
 
 
 class PlantListSerializer(serializers.ModelSerializer):
+    flowering_months = serializers.SerializerMethodField()
+
     class Meta:
         model = Plant
-        fields = ["id", "common_name", "scientific_name", "description"]
+        fields = ["id", "common_name", "scientific_name", "description", "family", "growth_habit",
+                  "flowering_months"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_flowering_months(self, obj):
+        return months_out(obj.flowering_months)
 
 
 class PlantEditCreateSerializer(serializers.ModelSerializer):

@@ -22,6 +22,15 @@ class ContributorRepSerializer(ContributorSerializer):
     reputation = serializers.IntegerField()
 
 
+class PhotoCreditSerializer(serializers.Serializer):
+    """Credit for an imported photo (AGENTS.md 5.4). Built from Submission.photo_credit."""
+
+    attribution = serializers.CharField()
+    license = serializers.CharField()
+    source = serializers.CharField()
+    source_url = serializers.URLField(allow_null=True)
+
+
 class ReviewMiniSerializer(serializers.Serializer):
     decision = serializers.CharField()
     comment = serializers.CharField()

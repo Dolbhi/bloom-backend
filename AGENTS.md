@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.6.1
+**Contract version:** 0.6.2
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -42,7 +42,12 @@ review_decision:    approve | request_changes | reject | remove
 user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
 hemisphere:         northern | southern
+growth_habit:       tree | shrub | herb | grass | climber | fern | palm
+photo_source:       inaturalist
+photo_license:      cc0 | cc-by | cc-by-sa | cc-by-nd | cc-by-nc | cc-by-nc-sa | cc-by-nc-nd
 ```
+
+`grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4).
 
 Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
 
@@ -407,13 +412,14 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
   "bloom_end": "2026-09-30",
   "description": "Bright yellow ball-shaped flowers on a small tree.",
   "contributor": { "id": "...", "display_name": "Jane" },
+  "photo_credit": null,
   "latest_review": null,
   "created_at": "2026-11-30T04:15:00Z",
   "updated_at": "2026-11-30T04:15:00Z"
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -448,8 +454,12 @@ Response `200`:
   "common_name": "Golden Wattle",
   "scientific_name": "Acacia pycnantha",
   "description": "Plant description.",
+  "family": "Fabaceae",
+  "growth_habit": "tree",
+  "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+  "hero_photo_credit": null,
   "prediction": {
     "method": "thermal_time",
     "start": "03-12",
@@ -480,7 +490,9 @@ Response `200`:
   }
 }
 ```
-`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
+`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
+
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
 
 The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
@@ -512,6 +524,7 @@ Response (cursor-paginated):
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
+      "photo_credit": null,
       "created_at": "2026-02-10T00:00:00Z"
     }
   ]
@@ -520,6 +533,28 @@ Response (cursor-paginated):
 
 ### 5.3 Confirmations (post-launch, roadmap)
 `POST /plants/{id}/confirmations/` — Owner: BE. Auth: verified user. Request: `{ "observed_at": "2026-11-28", "latitude": -37.8, "longitude": 144.9 }`. Response `201`. Rate limit: 1 per plant per user per day.
+
+### 5.4 Imported data and credits
+
+Plants and sightings are partly filled from external sources by backend management commands (no API route). Imported sightings look like any other approved submission; their `contributor` is the import account (`display_name` `"iNaturalist"`).
+
+An imported photo carries a `photo_credit`:
+
+```json
+{
+  "attribution": "(c) Jane Doe, some rights reserved (CC BY)",
+  "license": "cc-by",
+  "source": "inaturalist",
+  "source_url": "https://www.inaturalist.org/observations/123456"
+}
+```
+
+`source_url` may be `null`. **FE must show `attribution` wherever an imported photo is shown full size** (plant hero photo, submission detail), and should link to `source_url`; the licences require it. Thumbnails in lists may omit it.
+
+The app's About/Credits screen must also credit the data sources:
+- iNaturalist (sightings and photos), https://www.inaturalist.org
+- Atlas of Living Australia (plant names), https://www.ala.org.au
+- AusTraits (plant type and flowering months, CC-BY 4.0): Falster, Gallagher et al. (2021) *AusTraits, a curated plant trait database for the Australian flora*, Scientific Data 8: 254. https://doi.org/10.5281/zenodo.24543275
 
 ---
 
@@ -572,6 +607,8 @@ Response `200`:
 There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
 
 ### 6.6 Push devices and notifications
+
+> ⚠️ **Known issue (2026-12-07): not currently in the backend code.** The `notifications` app that implements this section (added in commit `e271b6a`, PR #47) was accidentally deleted from `main` by the merge commit `5f521ac` (PR #33). `/devices/` and `/notifications/` currently return `404`, and `purge_notifications` does not exist. The contract below is still the intended behaviour: restore the app from `e271b6a` (code, migration, URL include and `INSTALLED_APPS` entry), then remove this note. FE should keep mocking these endpoints until then.
 
 Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
 
@@ -653,11 +690,16 @@ Response `200`:
       "id": "...",
       "common_name": "Golden Wattle",
       "scientific_name": "Acacia pycnantha",
-      "description": "Plant description."
+      "description": "Plant description.",
+      "family": "Fabaceae",
+      "growth_habit": "tree",
+      "flowering_months": ["07", "08", "09", "10", "11"]
     }
   ]
 }
 ```
+
+`family`, `growth_habit` and `flowering_months` are described in 5.1.
 
 Plant filters (`q`, bloom, distance/radius, allergen, and pending status) are unimplemented. Allergen level are not returned.
 
@@ -768,6 +810,8 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
+> ⚠️ Not currently in the backend code; see the known-issue note in 6.6.
+
 Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
@@ -858,6 +902,7 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 
 1. **Pollen data source:** before implementing 6.4, name the provider and confirm its licence allows display and caching.
 2. **Plant `allergen_level`:** before implementing this field, decide who curates it and which reference list to use.
+3. **Missing `notifications` app:** sections 6.6 and 8.8 are documented but their code was lost from `main` in merge `5f521ac`. Who restores it from `e271b6a`, and when? (See the note in 6.6.)
 
 ---
 
@@ -875,3 +920,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
 | 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
 | 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |
+| 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
