@@ -15,6 +15,21 @@ class PlantAdmin(admin.ModelAdmin):
     search_fields = ("common_name", "scientific_name", "family")
     raw_id_fields = ("created_by", "hero_submission")
     readonly_fields = ("created_at", "updated_at")
+    fieldsets = (
+        (None, {"fields": ("common_name", "scientific_name", "description", "status")}),
+        ("Photos and ownership", {"fields": ("hero_submission", "created_by")}),
+        (
+            "Bloom prediction parameters",
+            {
+                "fields": ("gdd_base_temp_c", "gdd_threshold", "bloom_duration_days", "chill_units_required"),
+                "description": (
+                    "Optional thermal-time model data. Leave blank to use the historical "
+                    "sighting-based prediction. chill_units_required uses the Utah model."
+                ),
+            },
+        ),
+        ("Metadata", {"fields": ("created_at", "updated_at")}),
+    )
 
 
 def _decide(modeladmin, request, queryset, decision):

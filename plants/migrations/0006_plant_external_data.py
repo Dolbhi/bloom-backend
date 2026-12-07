@@ -8,8 +8,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('plants', '0004_plant_name_limits'),
-        ('submissions', '0006_uuid_primary_keys'),
+        ('plants', '0005_plant_thermal_parameters'),
+        ('submissions', '0008_merge_20261205_0000'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -7,8 +7,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('plants', '0005_plant_external_data'),
-        ('submissions', '0006_uuid_primary_keys'),
+        ('plants', '0006_plant_external_data'),
+        ('submissions', '0008_merge_20261205_0000'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

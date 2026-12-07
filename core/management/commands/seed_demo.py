@@ -19,9 +19,9 @@ from django.db import transaction
 
 from core.choices import PlantStatus
 from core.params import point
-from core.storage import LocalStorage, get_storage
+from core.storage import get_storage
 from plants.models import Plant
-from submissions.models import Submission
+from submissions.models import Submission, SubmissionPhoto
 
 MELBOURNE = (-37.8136, 144.9631)
 
@@ -99,10 +99,7 @@ class Command(BaseCommand):
             def make_photo(n, rgb):
                 ext = "png"
                 key = f"submissions/{user.id}/seed/{n}.{ext}"
-                if isinstance(storage, LocalStorage):
-                    path = storage.path_for(key)
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(placeholder_png(rgb))
+                storage.write(key, placeholder_png(rgb), content_type="image/png")
                 return key
 
             n = 0
@@ -116,9 +113,13 @@ class Command(BaseCommand):
                     lat = MELBOURNE[0] + rng.uniform(-0.15, 0.15)
                     lng = MELBOURNE[1] + rng.uniform(-0.2, 0.2)
                     start, end = window(year, start_md, end_md, rng.randint(-7, 7))
-                    Submission.objects.create(
+                    photo_key = make_photo(n, rgb)
+                    submission = Submission.objects.create(
                         user=user, plant=plant, location=point(lat, lng), bloom_start=start, bloom_end=end,
-                        photo_key=make_photo(n, rgb), description=f"Demo sighting of {common}.",
+                        photo_key=photo_key, description=f"Demo sighting of {common}.",
+                    )
+                    SubmissionPhoto.objects.create(
+                        submission=submission, user=user, photo_key=photo_key, position=0
                     )
 
         self.stdout.write(self.style.SUCCESS(

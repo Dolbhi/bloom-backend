@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 from io import BytesIO
 
 from django.conf import settings
 from django.test import override_settings
+from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITestCase
 
@@ -17,7 +18,7 @@ from core.tests.factories import (
 )
 from moderation.models import ReputationEvent
 from plants.models import Plant
-from submissions.models import Submission, SubmissionReport
+from submissions.models import Submission, SubmissionPhoto, SubmissionReport
 
 
 class UploadTests(TempMediaMixin, APITestCase):
@@ -167,6 +168,210 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
         self.assertEqual(self.client.post("/api/v1/submissions", self.body()).status_code, 403)
 
 
+class PlantAggregationTests(TempMediaMixin, APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_authenticate(self.user)
+        self._photo = 0
+
+    def post(self, name, lat=-37.88, lng=145.06):
+        self._photo += 1
+        key = self.put_photo(f"submissions/{self.user.id}/2026/11/aggregate{self._photo}.jpg")
+        res = self.client.post("/api/v1/submissions", {
+            "new_plant_name": name,
+            "photo_key": key,
+            "lat": lat,
+            "lng": lng,
+            "bloom_start": "2026-08-01",
+            "bloom_end": "2026-09-30",
+        })
+        self.assertEqual(res.status_code, 201, res.data)
+        return res
+
+    def test_same_name_and_nearby_location_groups_photos_into_one_submission(self):
+        first = self.post("Golden Wattle")
+        second = self.post("golden wattle", lat=-37.88005, lng=145.06005)
+
+        self.assertTrue(second.data["grouped"])
+        self.assertEqual(first.data["id"], second.data["id"])
+        self.assertEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Submission.objects.count(), 1)
+        self.assertEqual(
+            SubmissionPhoto.objects.filter(submission_id=first.data["id"]).count(), 2
+        )
+
+    def test_outside_latitude_tolerance_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Golden Wattle", lat=-37.8802)
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_outside_longitude_tolerance_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Golden Wattle", lng=145.0602)
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_same_location_with_different_name_creates_a_new_plant(self):
+        first = self.post("Golden Wattle")
+        second = self.post("Silver Wattle")
+
+        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertEqual(Plant.objects.count(), 2)
+
+    def test_uses_the_earliest_matching_sighting(self):
+        first = self.post("Golden Wattle")
+        later_plant = make_plant("Golden Wattle")
+        make_submission(user=self.user, plant=later_plant, lat=-37.88, lng=145.06)
+
+        third = self.post("Golden Wattle")
+
+        self.assertEqual(third.data["plant"]["id"], first.data["plant"]["id"])
+        self.assertNotEqual(third.data["plant"]["id"], str(later_plant.id))
+        self.assertEqual(Plant.objects.count(), 2)
+
+
+class GroupingTests(TempMediaMixin, APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.plant = make_plant("Golden Wattle", "Acacia pycnantha")
+        self.client.force_authenticate(self.user)
+
+    def photo(self, name):
+        return self.put_photo(f"submissions/{self.user.id}/2026/12/{name}.jpg")
+
+    def body(self, key, **over):
+        data = {
+            "plant_id": self.plant.id,
+            "photo_key": key,
+            "lat": -37.8800,
+            "lng": 145.0600,
+            "bloom_start": "2026-08-01",
+            "bloom_end": "2026-09-30",
+        }
+        data.update(over)
+        return {k: v for k, v in data.items() if v is not None}
+
+    def test_matching_photo_is_added_to_earliest_submission(self):
+        first_key = self.photo("first")
+        second_key = self.photo("second")
+
+        first = self.client.post("/api/v1/submissions", self.body(first_key))
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertFalse(first.data["grouped"])
+        self.assertIsNone(first.data["message"])
+
+        second = self.client.post(
+            "/api/v1/submissions",
+            self.body(second_key, lat=-37.8801, lng=145.0601),
+        )
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertTrue(second.data["grouped"])
+        self.assertEqual(second.data["id"], first.data["id"])
+        self.assertIn("existing sighting", second.data["message"])
+        self.assertEqual(Submission.objects.count(), 1)
+        self.assertEqual(SubmissionPhoto.objects.filter(submission_id=first.data["id"]).count(), 2)
+
+        submission = Submission.objects.get(pk=first.data["id"])
+        self.assertEqual(submission.photo_key, first_key)   # the first photo stays primary
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
+
+        detail = self.client.get(f"/api/v1/submissions/{submission.id}")
+        self.assertEqual(len(detail.data["photos"]), 2)
+        self.assertIn("size=normal", detail.data["photos"][1]["photo_url"])
+
+        self.client.force_authenticate(None)
+        photo = self.client.get(f"/api/v1/photos/{second_key}", {"size": "normal"})
+        self.assertEqual(photo.status_code, 302)
+
+    def test_tolerance_is_inclusive_but_beyond_it_creates_a_new_submission(self):
+        first = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
+        boundary = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("boundary"), lat=-37.8801, lng=145.0601),
+        )
+        self.assertTrue(boundary.data["grouped"])
+        self.assertEqual(boundary.data["id"], first.data["id"])
+
+        outside = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("outside"), lat=-37.8802, lng=145.0602),
+        )
+        self.assertFalse(outside.data["grouped"])
+        self.assertNotEqual(outside.data["id"], first.data["id"])
+        self.assertEqual(Submission.objects.count(), 2)
+
+    def test_different_plant_name_is_not_grouped(self):
+        first = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
+        other = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("other"), plant_id=None, new_plant_name="Silver Wattle"),
+        )
+        self.assertFalse(other.data["grouped"])
+        self.assertNotEqual(other.data["id"], first.data["id"])
+        self.assertEqual(Submission.objects.count(), 2)
+
+    def test_new_plant_name_groups_without_creating_a_duplicate_plant(self):
+        first = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("first"), plant_id=None, new_plant_name="Purple Wattle"),
+        )
+        second = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("second"), plant_id=None, new_plant_name="purple wattle"),
+        )
+        self.assertTrue(second.data["grouped"])
+        self.assertEqual(second.data["id"], first.data["id"])
+        self.assertEqual(Plant.objects.filter(common_name__iexact="Purple Wattle").count(), 1)
+        self.assertEqual(Submission.objects.count(), 1)
+
+    def test_same_common_name_but_different_scientific_name_is_not_grouped(self):
+        other_plant = make_plant("Rose", "Rosa rubiginosa")
+        self.client.post("/api/v1/submissions", self.body(self.photo("first")))
+        other = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("other"), plant_id=other_plant.id),
+        )
+        self.assertFalse(other.data["grouped"])
+        self.assertEqual(Submission.objects.count(), 2)
+
+    def test_earliest_matching_submission_wins(self):
+        earlier = make_submission(plant=self.plant, lat=-37.8800, lng=145.0600)
+        later = make_submission(plant=self.plant, lat=-37.88005, lng=145.06005)
+        Submission.objects.filter(pk=earlier.pk).update(created_at=timezone.now() - timedelta(days=1))
+
+        res = self.client.post(
+            "/api/v1/submissions",
+            self.body(self.photo("new"), lat=-37.88002, lng=145.06002),
+        )
+        self.assertTrue(res.data["grouped"])
+        self.assertEqual(str(res.data["id"]), str(earlier.id))
+        self.assertNotEqual(res.data["id"], later.id)
+
+    def test_grouping_across_users_keeps_the_original_contributor(self):
+        original = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
+
+        other = make_user()
+        other_key = self.put_photo(f"submissions/{other.id}/2026/12/other.jpg")
+        self.client.force_authenticate(other)
+        res = self.client.post("/api/v1/submissions", self.body(other_key))
+        self.assertTrue(res.data["grouped"])
+        self.assertEqual(res.data["id"], original.data["id"])
+
+        submission = Submission.objects.get(pk=original.data["id"])
+        self.assertEqual(submission.user, self.user)
+        self.assertTrue(
+            SubmissionPhoto.objects.filter(
+                submission=submission, photo_key=other_key, user=other
+            ).exists()
+        )
+        other.refresh_from_db()
+        self.assertEqual(other.reputation, 0)
+
+
 class VisibilityTests(APITestCase):
     def test_removed_sighting_only_for_owner_and_moderators(self):
         owner = make_user()
@@ -290,3 +495,55 @@ class SubmissionReportTests(APITestCase):
         self.client.force_authenticate(make_user())
         self.assertEqual(self.client.post(self.url, {}).status_code, 400)
         self.assertEqual(self.client.post(self.url, {"reason": ""}).status_code, 400)
+
+
+class EqualReportTests(APITestCase):
+    def setUp(self):
+        self.author = make_user()
+        self.submission = make_submission(user=self.author)
+        self.url = f"/api/v1/submissions/{self.submission.id}/reports"
+
+    def report(self, user, reason="Needs review."):
+        self.client.force_authenticate(user)
+        return self.client.post(self.url, {"reason": reason})
+
+    def test_report_weight_snapshots_reputation_for_queue_priority(self):
+        low = make_user(reputation=-50)
+        high = make_user(reputation=25)
+        low_report = self.report(low, "Low reputation report")
+        high_report = self.report(high, "High reputation report")
+        self.assertEqual(low_report.status_code, 201, low_report.data)
+        self.assertEqual(high_report.status_code, 201, high_report.data)
+        self.assertEqual(low_report.data["weight"], 1)
+        self.assertEqual(high_report.data["weight"], 25)
+        self.assertEqual(SubmissionReport.objects.get(pk=low_report.data["id"]).weight, 1)
+
+    @override_settings(BLOOM={**settings.BLOOM, "REPORT_HIDE_THRESHOLD": 3})
+    def test_three_distinct_user_reports_hide_submission_regardless_of_reputation(self):
+        for index, reputation in enumerate((-50, 10, 100)):
+            response = self.report(make_user(reputation=reputation), f"Report {index + 1}")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data["weight"], max(reputation, 1))
+            self.submission.refresh_from_db()
+            expected_status = "hidden" if index == 2 else "approved"
+            self.assertEqual(self.submission.status, expected_status)
+
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 404)
+        self.client.force_authenticate(self.author)
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+        self.client.force_authenticate(make_moderator())
+        self.assertEqual(self.client.get(f"/api/v1/submissions/{self.submission.id}").status_code, 200)
+
+    @override_settings(BLOOM={**settings.BLOOM, "REPORT_HIDE_THRESHOLD": 3})
+    def test_hidden_submission_cannot_be_reported_again(self):
+        for index in range(3):
+            self.assertEqual(
+                self.report(make_user(reputation=100 * index), f"Report {index + 1}").status_code,
+                201,
+            )
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.status, "hidden")
+        response = self.report(make_user(), "Another report")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(SubmissionReport.objects.filter(submission=self.submission).count(), 3)

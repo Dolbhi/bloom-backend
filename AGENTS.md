@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.2.1
+**Contract version:** 0.6.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -37,7 +37,7 @@ This file is the single source of truth for the HTTP API between the Expo (React
 ### Shared enums
 
 ```
-submission_status:  approved | changes_requested | rejected | removed
+submission_status:  approved | changes_requested | rejected | removed | hidden
 review_decision:    approve | request_changes | reject | remove
 user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
@@ -82,7 +82,7 @@ There are no distinct `trusted` or `reviewer` roles. Users eligible by metrics r
 
 ### 2.4 Permission matrix
 
-Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue and moderation actions. There is no assigned-reviewer workflow, suspension/appeal workflow, generic flag workflow, or moderation audit-log API.
+Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue, moderation actions, and the audit log. There is no assigned-reviewer workflow, suspension/appeal workflow, or generic flag workflow.
 
 ### 2.5 Error shape
 
@@ -358,9 +358,30 @@ Request:
 
 For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is required. `photo_key`, `lat`, `lng`, and one `bloom_start`/`bloom_end` date range are required. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters; a `plant_id` can be used to add another sighting to an existing plant.
 
-Only one photo and one bloom window are supported. Duplicate-name detection and `client_request_id` idempotency are unimplemented.
+One bloom window is supported per submission. A submission can hold more than one photo: when a new photo matches an existing approved sighting, it is appended to the earliest one instead of creating another submission. Names match when the common names are equal case-insensitively, or when the scientific names are equal case-insensitively and both are known; coordinates match when both `lat` and `lng` are within `PLANT_MATCH_DEGREES` (0.0001°). Grouping also applies across users; the submission keeps its original contributor. `client_request_id` idempotency is unimplemented.
 
-Response `201`: `{ "id", "status", "revision", "plant": { "id", "common_name", "status" }, "created_at" }`. New submissions are created as `approved`, and their plant is published immediately.
+Response `201`:
+```json
+{
+  "id": "...",
+  "status": "approved",
+  "revision": 1,
+  "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
+  "photos": [
+    {
+      "id": "...",
+      "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+      "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
+      "created_at": "2026-11-30T04:15:00Z"
+    }
+  ],
+  "grouped": false,
+  "message": null,
+  "created_at": "2026-11-30T04:15:00Z"
+}
+```
+
+New submissions are created as `approved`, and their plant is published immediately. If the photo was grouped, `id` is the existing submission's ID, `grouped` is `true`, and `message` is a user-facing notification such as "Your photo was added to an existing sighting of Golden Wattle." No extra reputation is awarded for a grouped photo.
 
 Errors: validation failures are HTTP `400`.
 
@@ -376,6 +397,14 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
   "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
   "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
+  "photos": [
+    {
+      "id": "...",
+      "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+      "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
+      "created_at": "2026-11-30T04:15:00Z"
+    }
+  ],
   "lat": -37.8136,
   "lng": 144.9631,
   "bloom_start": "2026-08-01",
@@ -389,7 +418,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
 }
 ```
 
-`photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -431,11 +460,24 @@ Response `200`:
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "hero_photo_credit": null,
   "prediction": {
-    "start": "08-01",
-    "end": "09-30",
+    "method": "thermal_time",
+    "start": "03-12",
+    "end": "03-20",
     "based_on": 5,
-    "bloom_status": "blooming_now",
-    "summary": "Usually blooms Aug 1 to Sep 30 (5 sightings)"
+    "bloom_status": "blooming_soon",
+    "starts_in_days": 9,
+    "summary": "Thermal-time model predicts blooming early Mar to late Mar (GDD 250 at base 10°C, 5 sightings)",
+    "confidence": 0.76,
+    "confidence_label": "high",
+    "gdd_base_temp_c": 10.0,
+    "gdd_threshold": 250.0,
+    "gdd_accumulated": 180.0,
+    "bloom_duration_days": 9,
+    "chill_units_required": 500.0,
+    "chill_units_accumulated": 512.0,
+    "dormancy_break": "2026-08-15",
+    "forecast_until": "2026-03-28",
+    "historical_reference": { "year": 2025, "first_bloom": "2025-03-14" }
   },
   "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
   "submissions": {
@@ -445,10 +487,11 @@ Response `200`:
   }
 }
 ```
+`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
 
-`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
 
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -466,6 +509,14 @@ Response (cursor-paginated):
       "plant": { "id": "...", "common_name": "Golden Wattle" },
       "photo_url": "https://...",
       "thumbnail_url": "https://...",
+      "photos": [
+        {
+          "id": "...",
+          "photo_url": "https://...",
+          "thumbnail_url": "https://...",
+          "created_at": "2026-02-10T00:00:00Z"
+        }
+      ],
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
@@ -507,7 +558,15 @@ The app's About/Credits screen must also credit the data sources:
 
 ### 6.1 Bloom prediction
 
-There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction based on the circular mean of approved submission start and end dates. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius. The response includes `start`, `end`, `based_on`, `bloom_status`, and `summary`; it may include `starts_in_days`.
+There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius and provide the weather location when present.
+
+- **Thermal-time model.** When a plant has `gdd_base_temp_c` and `gdd_threshold`, the backend accumulates growing degree days since dormancy break using daily min/max temperatures from Open-Meteo. If the plant also has `chill_units_required`, the Utah chill-units model is used first to find when dormancy breaks. Forecast temperatures cover the near future; beyond that the model blends in historical climatology. The first day the GDD threshold is reached becomes `start`, and `end` is `start` plus the species bloom duration. `method` is `thermal_time` or `chill_gdd`.
+- **Historical fallback.** Plants without thermal parameters, or plants whose thermal prediction would fall beyond the climate horizon (or whose weather is unavailable), use the circular mean of approved sighting windows. `method` is `historical`; `fallback_reason` explains a fallback, and the summary uses the most recent year's first sighting when available.
+- **Confidence.** `confidence` is a number from `0` to `1`; `confidence_label` is `low`, `medium`, or `high`.
+
+The response always includes `method`, `start`, `end`, `based_on`, `bloom_status`, `summary`, `confidence`, and `confidence_label`. `starts_in_days` is present when the window is upcoming. `historical_reference` (`year`, `first_bloom`) is included when sightings exist. Thermal fields are optional and present only when applicable.
+
+Species parameters (`gdd_base_temp_c`, `gdd_threshold`, `bloom_duration_days`, `chill_units_required`) are stored on the plant and currently managed through Django admin; they are not accepted by the plant-edit API.
 
 ### 6.2 Seasonal calendar
 
@@ -543,15 +602,68 @@ Response `200`:
 ### 6.5 Caching
 There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
 
-### 6.6 Notification preferences and push
+### 6.6 Push devices and notifications
+
+Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
-**Unimplemented.** No device registration or push-token storage is available.
+Auth: bearer. Registers or refreshes the caller's Expo push token.
+
+Request:
+```json
+{ "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]", "platform": "ios" }
+```
+
+`platform` is `ios` or `android`. Tokens are unique: registering the same token again updates its owner and platform instead of creating a duplicate.
+
+Response `201` when created, `200` when updated:
+```json
+{
+  "id": "...",
+  "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+  "platform": "ios",
+  "created_at": "2026-12-06T04:15:00Z",
+  "updated_at": "2026-12-06T04:15:00Z"
+}
+```
 
 #### `DELETE /devices/{device_id}/` — Owner: BE
-**Unimplemented.** No device endpoint is available.
+Auth: bearer. Deletes one of the caller's devices. Response `204`. Returns `404` for another user's device.
 
-Notification preference reads and updates are unimplemented. Notifications and push delivery are also unimplemented.
+#### `GET /notifications/?unread=<bool>&cursor=&limit=` — Owner: BE
+Auth: bearer. Returns the caller's active notifications, newest first, cursor-paginated. Notifications that are expired or dismissed are excluded. `unread` is optional; `true` returns only unread items, `false` only read ones.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "kind": "bloom_alert",
+      "title": "Golden Wattle is blooming near you",
+      "body": "Sightings are starting within 5 km of your saved location.",
+      "data": { "plant_id": "..." },
+      "created_at": "2026-12-06T04:15:00Z",
+      "expires_at": "2026-12-13T04:15:00Z",
+      "read_at": null,
+      "dismissed_at": null,
+      "is_read": false
+    }
+  ]
+}
+```
+
+`kind` is `bloom_alert`, `hay_fever_alert`, or `system`.
+
+#### `POST /notifications/{id}/read/` — Owner: BE
+Auth: bearer. Marks a notification read. Idempotent. Returns the notification object; `read_at` is set the first time.
+
+#### `POST /notifications/{id}/dismiss/` — Owner: BE
+Auth: bearer. Marks a notification dismissed. Idempotent. Returns the notification object; dismissed notifications no longer appear in the list.
+
+Both action endpoints return `404` for another user's notification. Notifications expire after `NOTIFICATION_TTL_DAYS` (default 7). `python manage.py purge_notifications` deletes expired and dismissed rows, optionally with `--dry-run`.
 
 ---
 
@@ -625,14 +737,14 @@ Filters are persisted on-device by FE (last used). No server endpoint is require
 
 ### 8.1 Current moderation model
 
-Submissions are published immediately as `approved`; no submission approval or assigned-review workflow exists. Moderators can remove an approved submission. Plant edits are separately queued for moderator decisions (`approve`, `request_changes`, or `reject`).
+Submissions are published immediately as `approved`; no submission approval or assigned-review workflow exists. Each distinct user's open report counts equally; reaching the configured report-count threshold changes the submission to `hidden` (public reads return `404`). Moderators manually review hidden submissions and either restore (`approve`) or remove (`remove`) them. Plant edits are separately queued for moderator decisions (`approve`, `request_changes`, or `reject`).
 
 ### 8.2 Moderator queue
 
 #### `GET /moderation/queue/?type=<plant_edit|report>&cursor=&limit=` — Owner: BE
-Auth: user with moderation access. Returns pending plant edits and open reports, oldest first; the caller's own items are excluded. The response is cursor-paginated.
+Auth: user with moderation access. Returns pending plant edits and open reports; higher-reputation reports come first, then oldest first. Plant edits follow reports. The caller's own items are excluded. The response is cursor-paginated.
 
-Plant-edit items include `type`, `id`, `plant`, `proposed_changes`, `contributor`, `created_at`, and `queued_at`. Report items include `type`, `id`, `submission_id`, `thumbnail_url`, `plant_name`, `reason`, `contributor`, `created_at`, and `queued_at`.
+Plant-edit items include `type`, `id`, `plant`, `proposed_changes`, `contributor`, `created_at`, and `queued_at`. Report items include `type`, `id`, `submission_id`, `thumbnail_url`, `plant_name`, `reason`, `weight`, `contributor`, `created_at`, and `queued_at`.
 
 Submission review assignments and the `/reviews/queue/` endpoint are unimplemented.
 
@@ -642,9 +754,11 @@ Submission review assignments and the `/reviews/queue/` endpoint are unimplement
 Auth: user with moderation access. Returns submission details, contributor data, possible duplicates, previous reviews, reports, and exact coordinates.
 
 #### `POST /moderation/submissions/{id}/decision/` — Owner: BE
-Auth: user with moderation access. This action only removes an already approved submission.
+Auth: user with moderation access. Hidden submissions can be restored with `approve` or taken down with `remove`; already approved submissions can only be taken down.
 
 Request: `{ "decision": "remove", "comment": "Optional note." }`
+
+`approve` restores a hidden submission and dismisses its open reports. `remove` marks the submission `removed` and resolves its open reports as `removed`.
 
 Response includes `submission` (`id`, `status`), `review` (`id`, `decision`, `comment`, `submission_revision`), and `reputation_changes`.
 
@@ -668,7 +782,7 @@ Auth: verified user. Rate limit: 20/hour by default per user. Only approved subm
 
 Request: `{ "reason": "Free-text reason, up to 1000 characters." }`
 
-The first open report returns `201` with `{ "id", "status", "created_at" }`. Repeating an open report by the same user returns `200` with the existing report. Generic flags on plants/users and flag-reason enums are unimplemented.
+Each distinct verified user contributes one report, regardless of reputation. The `weight` response field snapshots reporter reputation (minimum `1`) for moderation-queue priority only; it does not affect hiding. The first open report returns `201` with `{ "id", "status", "weight", "created_at" }`. Repeating an open report by the same user returns `200` with the existing report. The number of open reports is compared with `REPORT_HIDE_THRESHOLD` (default `3`); reaching it hides the submission until a moderator restores or removes it. Generic flags on plants/users and flag-reason enums are unimplemented.
 
 #### `POST /moderation/reports/{id}/dismiss/` — Owner: BE
 Auth: user with moderation access. Dismisses an open report and returns `{ "id", "status", "resolved_at" }`. Removing a reported submission also resolves its open reports.
@@ -680,17 +794,57 @@ Auth: user with moderation access. Request: `{ "disabled": true }`. Response: `{
 
 This toggles metric-based review access; it does not grant a distinct reviewer role. Role changes are managed through Django admin, not an API.
 
-User suspension, unsuspension, appeals, moderation audit logs, generic flag resolution, and `/moderation/users/{id}/roles/` are unimplemented.
+User suspension, unsuspension, appeals, generic flag resolution, and `/moderation/users/{id}/roles/` are unimplemented.
 
 ### 8.7 Reputation
 
-The backend exposes `reputation` as an integer and it may be negative. Values are configured in backend settings. By default, approved submissions add 10, removed submissions reverse the associated approval reputation, approved/rejected plant edits add/subtract 5, and completed moderator decisions add 2 to the moderator.
+The backend exposes `reputation` as an integer and it may be negative. Values are configured in backend settings. By default, approved submissions add 10, removed submissions reverse the associated approval reputation, approved/rejected plant edits add/subtract 5, and completed moderator decisions add 2 to the moderator. Submission-report reputation snapshots prioritize the moderator queue but do not change the report count used for hiding.
 
 Metric-based moderation access defaults to reputation at least 100, at least 20 decided submissions, and a declined-submission percentage below 15. There is no automatic `trusted` role promotion or `TRUST_THRESHOLD`.
 
 ### 8.8 Notifications
 
-Notification storage, delivery, list/read endpoints, and push support are unimplemented.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
+
+### 8.9 Moderation audit log
+
+Every moderation action is appended to an immutable database table. Logged actions include submission takedowns, plant-edit decisions, report dismissals, and reviewer-access changes. Each entry records the actor, action, target type and ID, the affected user, optional linked submission/plant-edit/report/review, a comment, action-specific details, and when it happened.
+
+Actions: `submission_removed`, `plant_edit_approved`, `plant_edit_changes_requested`, `plant_edit_rejected`, `report_dismissed`, `reviewer_disabled`, `reviewer_enabled`.
+
+Target types: `submission`, `plant_edit`, `submission_report`, `user`, `review`.
+
+#### `GET /moderation/logs/?action=&target_type=&target_id=&cursor=&limit=` — Owner: BE
+Auth: user with moderation access. Newest first, cursor-paginated. All filters are optional.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "actor": { "id": "...", "display_name": "Mod" },
+      "action": "submission_removed",
+      "target_type": "submission",
+      "target_id": "...",
+      "target_user": { "id": "...", "display_name": "Jane" },
+      "submission_id": "...",
+      "plant_edit_id": null,
+      "report_id": null,
+      "review_id": "...",
+      "comment": "Confirmed by report.",
+      "details": {
+        "decision": "remove",
+        "previous_status": "approved",
+        "new_status": "removed"
+      },
+      "created_at": "2026-12-04T21:30:00Z"
+    }
+  ]
+}
+```
 
 ---
 
@@ -713,11 +867,13 @@ BOTANICAL_NAME_MAX:         120
 DESCRIPTION_MIN:            0
 DESCRIPTION_MAX:            2000
 MEDIA_PER_SUBMISSION_MIN:   1
-MEDIA_PER_SUBMISSION_MAX:   1
+MEDIA_PER_SUBMISSION_MAX:   no fixed limit (matching photos are grouped)
 BLOOM_WINDOWS_MIN:          1
 BLOOM_WINDOWS_MAX:          1
+PLANT_MATCH_DEGREES:        0.0001
 MAX_UPLOAD_BYTES:           10485760
 REQUIRED_APPROVALS:         not applicable (submissions publish immediately)
+REPORT_HIDE_THRESHOLD:      3 (open report count)
 TRUST_THRESHOLD:            not applicable (no automatic trusted-role promotion)
 ACCESS_TOKEN_TTL:           15m
 REFRESH_TOKEN_TTL:          30d
@@ -726,6 +882,8 @@ MAP_CLUSTER_ZOOM:           unimplemented
 MAP_MAX_POINTS:             500 sightings
 PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
+NOTIFICATION_TTL_DAYS:      7
+NOTIFICATION_TITLE_MAX:     120
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -745,4 +903,11 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 |---|---|---|
 | 0.1.0 | 2026-11-30 | Initial contract for categories 2–9. |
 | 0.2.0 | 2026-12-02 | Align contract with current backend behavior; mark deferred features; retain UUID API IDs, cursor pagination, and selected implementation changes. |
-| 0.2.1 | 2026-12-04 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
+| 0.2.1 | 2026-12-04 | Document plant aggregation: new-plant submissions reuse the earliest sighting's plant when names match and coordinates are within 0.0001 degrees. |
+| 0.3.0 | 2026-12-04 | Group matching photos into the earliest existing submission; add submission `photos`, `grouped`, and `message` response fields. |
+| 0.4.0 | 2026-12-04 | Weighted submission reports, `hidden` submission status, and manual moderator restore/remove decisions. |
+| 0.4.1 | 2026-12-04 | Submission reports count equally toward hiding; reporter reputation remains a queue-priority signal. |
+| 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
+| 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
+| 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
+| 0.6.1 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |

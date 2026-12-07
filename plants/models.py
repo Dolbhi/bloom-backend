@@ -30,6 +30,13 @@ class Plant(models.Model):
     ala_guid = models.CharField(max_length=255, null=True, blank=True, unique=True)   # ALA taxonConceptID (APC)
     inat_taxon_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     status = models.CharField(max_length=10, choices=PlantStatus.choices, default=PlantStatus.APPROVED)
+    # Thermal-time (GDD) and Utah chill parameters. All optional until species data is
+    # uploaded; a plant without a base temperature and GDD threshold falls back to the
+    # historical-sighting prediction in plants.prediction.
+    gdd_base_temp_c = models.FloatField(null=True, blank=True)
+    gdd_threshold = models.FloatField(null=True, blank=True)
+    bloom_duration_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    chill_units_required = models.FloatField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="plants_created"
     )

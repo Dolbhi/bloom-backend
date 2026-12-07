@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.search import TrigramWordSimilarity
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from django.db.models.functions import Coalesce, Greatest
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -19,6 +19,7 @@ from core.serializers import paginate_nested
 from core.permissions import IsVerified
 from core.pagination import CURSOR_PARAMETERS, CursorPagination
 from core.storage import photo_url
+from submissions.models import SubmissionPhoto
 from submissions.serializers import GallerySubmissionSerializer
 
 from .models import Plant
@@ -119,7 +120,11 @@ class PlantDetailView(APIView):
             {"submission_id": s.id, "lat": s.lat, "lng": s.lng}
             for s in approved.only("id", "location").order_by("-created_at")[:LOCATIONS_LIMIT]
         ]
-        gallery = approved.select_related("user", "plant").order_by("-created_at")
+        gallery = (
+            approved.select_related("user", "plant")
+            .prefetch_related(Prefetch("photos", queryset=SubmissionPhoto.objects.order_by("position", "created_at")))
+            .order_by("-created_at")
+        )
 
         return Response({
             "id": plant.id,
@@ -132,7 +137,7 @@ class PlantDetailView(APIView):
             "status": plant.status,
             "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
             "hero_photo_credit": hero.photo_credit if hero else None,
-            "prediction": public(predict_for_plant(plant.id, lat, lng)),
+            "prediction": public(predict_for_plant(plant, lat, lng)),
             "locations": locations,
             "submissions": paginate_nested(request, gallery, GallerySubmissionSerializer, {"request": request}),
         })
@@ -177,6 +182,7 @@ class PlantSubmissionsView(APIView):
         submissions = (
             plant.submissions.filter(status=SubmissionStatus.APPROVED)
             .select_related("plant", "user")
+            .prefetch_related(Prefetch("photos", queryset=SubmissionPhoto.objects.order_by("position", "created_at")))
             .order_by("-created_at")
         )
         paginator = CursorPagination()

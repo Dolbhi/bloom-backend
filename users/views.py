@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
@@ -16,7 +17,8 @@ from core.choices import PlantStatus, SubmissionStatus
 from core.permissions import IsModerator
 from core.pagination import CURSOR_PARAMETERS
 from core.serializers import paginate_nested
-from submissions.models import Submission
+from moderation.services import set_reviewer_disabled
+from submissions.models import Submission, SubmissionPhoto
 from submissions.serializers import GallerySubmissionSerializer, MySubmissionSerializer, with_latest_review
 
 from .emails import send_password_reset_email, send_verification_email
@@ -231,8 +233,7 @@ class ReviewerStatusView(APIView):
         user = get_object_or_404(User, pk=pk)
         serializer = ReviewerStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user.reviewer_disabled = serializer.validated_data["disabled"]
-        user.save(update_fields=["reviewer_disabled"])
+        user = set_reviewer_disabled(user.pk, request.user, serializer.validated_data["disabled"])
         return Response({"reviewer_disabled": user.reviewer_disabled})
 
 
@@ -262,6 +263,7 @@ class PublicUserView(APIView):
                 plant__status=PlantStatus.APPROVED,
             )
             .select_related("plant", "user")
+            .prefetch_related(Prefetch("photos", queryset=SubmissionPhoto.objects.order_by("position", "created_at")))
             .order_by("-created_at")
         )
         data["submissions"] = paginate_nested(request, approved, GallerySubmissionSerializer, {"request": request})
