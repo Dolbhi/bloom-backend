@@ -41,14 +41,14 @@ def restore(modeladmin, request, queryset):
 
 @admin.register(Submission)
 class SubmissionAdmin(GISModelAdmin):
-    list_display = ("id", "thumb", "plant", "user", "status", "source", "revision", "bloom_start", "bloom_end",
+    list_display = ("id", "thumb", "plant", "user", "status", "specimen", "observed_at", "bloom_start", "bloom_end",
                     "created_at")
-    list_filter = ("status", "source")
-    search_fields = ("plant__common_name", "user__email", "description", "source_id")
-    list_select_related = ("plant", "user")
+    list_filter = ("status", "specimen_pinned")
+    search_fields = ("plant__common_name", "user__email", "description")
+    list_select_related = ("plant", "user", "specimen__plant")
     autocomplete_fields = ("plant", "user")
-    readonly_fields = ("photo", "status", "revision", "source", "source_id", "source_url", "photo_license",
-                       "photo_attribution", "created_at", "updated_at")
+    raw_id_fields = ("specimen",)
+    readonly_fields = ("photo", "status", "revision", "created_at", "updated_at")
     actions = [take_down, restore]
     ordering = ("-created_at",)
     inlines = [SubmissionPhotoInline]

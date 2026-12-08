@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Prefetch
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -10,7 +13,6 @@ from core.params import point
 from core.permissions import is_moderator
 from core.serializers import (
     ContributorSerializer,
-    PhotoCreditSerializer,
     PlantMiniSerializer,
     PlantMiniStatusSerializer,
     ReviewMiniSerializer,
@@ -19,8 +21,9 @@ from core.storage import content_type_for_key, get_storage, key_belongs_to, phot
 from moderation.models import ReputationEvent, Review
 from moderation.services import add_reputation
 from plants.models import Plant
+from specimens.grouping import find_named_specimen, prune_if_empty, specimen_for
+from specimens.models import Specimen
 
-from .matching import find_group_submission
 from .models import MAX_WINDOW_DAYS, Submission, SubmissionPhoto, SubmissionReport
 
 
@@ -94,6 +97,7 @@ class _SubmissionRead(SubmissionPhotosMixin, serializers.ModelSerializer):
     thumbnail_url = serializers.SerializerMethodField()
     lat = serializers.FloatField(read_only=True)
     lng = serializers.FloatField(read_only=True)
+    specimen_id = serializers.UUIDField(read_only=True, allow_null=True)
 
     @extend_schema_field(serializers.URLField(allow_null=True))
     def get_photo_url(self, obj):
@@ -112,9 +116,9 @@ class MySubmissionSerializer(_SubmissionRead):
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count", "status", "revision",
-                  "lat", "lng", "bloom_start", "bloom_end", "description", "latest_review", "created_at",
-                  "updated_at"]
+        fields = ["id", "plant", "specimen_id", "photo_url", "thumbnail_url", "photos", "contributor_count", "status",
+                  "revision", "lat", "lng", "observed_at", "bloom_start", "bloom_end", "description", "latest_review",
+                  "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -126,25 +130,23 @@ class GallerySubmissionSerializer(_SubmissionRead):
 
     plant = PlantMiniSerializer()
     contributor = ContributorSerializer(source="user")
-    photo_credit = PhotoCreditSerializer(read_only=True, allow_null=True)
 
     class Meta:
         model = Submission
-        fields = ["id", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count", "bloom_start",
-                  "bloom_end", "contributor", "photo_credit", "created_at"]
+        fields = ["id", "plant", "specimen_id", "photo_url", "thumbnail_url", "photos", "contributor_count",
+                  "observed_at", "bloom_start", "bloom_end", "contributor", "created_at"]
 
 
 class SubmissionDetailSerializer(_SubmissionRead):
     plant = PlantMiniStatusSerializer()
     contributor = ContributorSerializer(source="user")
-    photo_credit = PhotoCreditSerializer(read_only=True, allow_null=True)
     latest_review = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "photo_url", "thumbnail_url", "photos", "contributor_count",
-                  "lat", "lng", "bloom_start", "bloom_end", "description", "contributor", "photo_credit",
-                  "latest_review", "created_at", "updated_at"]
+        fields = ["id", "status", "revision", "plant", "specimen_id", "photo_url", "thumbnail_url", "photos",
+                  "contributor_count", "lat", "lng", "observed_at", "bloom_start", "bloom_end", "description",
+                  "contributor", "latest_review", "created_at", "updated_at"]
 
     @extend_schema_field(ReviewMiniSerializer(allow_null=True))
     def get_latest_review(self, obj):
@@ -157,14 +159,24 @@ class SubmissionDetailSerializer(_SubmissionRead):
 
 # --- Write ------------------------------------------------------------------
 
+OBSERVED_AT_LEEWAY_MINUTES = 10
+
+
 class SubmissionWriteSerializer(serializers.Serializer):
-    """POST /submissions (create) and PATCH /submissions/{id} (edit + resubmit, partial)."""
+    """POST /submissions (create) and PATCH /submissions/{id} (edit + resubmit, partial).
+
+    Every create adds a new row to the submission log. The backend links it to a specimen
+    (physical plant): the one the user picked with `specimen_id`, or else the nearest
+    specimen of the same species within SPECIMEN_RADIUS_M, or else a new one.
+    """
 
     plant_id = serializers.UUIDField(required=False)
     new_plant_name = serializers.CharField(required=False, max_length=80)
+    specimen_id = serializers.UUIDField(required=False)
     photo_key = serializers.CharField(max_length=255)
-    lat = serializers.FloatField(min_value=-90, max_value=90)
-    lng = serializers.FloatField(min_value=-180, max_value=180)
+    lat = serializers.FloatField(min_value=-90, max_value=90, required=False)
+    lng = serializers.FloatField(min_value=-180, max_value=180, required=False)
+    observed_at = serializers.DateTimeField(required=False)
     bloom_start = serializers.DateField()
     bloom_end = serializers.DateField()
     description = serializers.CharField(required=False, allow_blank=True, max_length=2000)
@@ -175,25 +187,46 @@ class SubmissionWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("Plant name must be at least 2 characters.")
         return value
 
+    def validate_observed_at(self, value):
+        # A little leeway for phone clocks that run fast.
+        if value > timezone.now() + timedelta(minutes=OBSERVED_AT_LEEWAY_MINUTES):
+            raise serializers.ValidationError("Observation time can't be in the future.")
+        return value
+
     def validate(self, attrs):
         user = self.context["request"].user
         instance = self.instance
 
-        # Plant: exactly one of plant_id / new_plant_name (on edit: at most one)
-        has_id, has_name = "plant_id" in attrs, "new_plant_name" in attrs
+        # Plant: exactly one of plant_id / new_plant_name / specimen_id's plant (on edit: at most one)
+        has_id, has_name, has_specimen = "plant_id" in attrs, "new_plant_name" in attrs, "specimen_id" in attrs
         if has_id and has_name:
             raise serializers.ValidationError({"plant_id": ["Send plant_id or new_plant_name, not both."]})
-        if instance is None and not (has_id or has_name):
-            raise serializers.ValidationError({"plant_id": ["Pick a plant (plant_id) or type a new name (new_plant_name)."]})
+        if has_specimen and has_name:
+            raise serializers.ValidationError({"specimen_id": ["Send specimen_id or new_plant_name, not both."]})
+        if instance is None and not (has_id or has_name or has_specimen):
+            raise serializers.ValidationError(
+                {"plant_id": ["Pick a plant (plant_id), a plant on the map (specimen_id) or type a new name "
+                              "(new_plant_name)."]}
+            )
         if has_id:
             plant = Plant.objects.filter(pk=attrs["plant_id"]).first()
             if plant is None or not plant.visible_to(user):
                 raise serializers.ValidationError({"plant_id": ["Plant not found."]})
             attrs["plant"] = plant
+        if has_specimen:
+            specimen = Specimen.objects.select_related("plant").filter(pk=attrs["specimen_id"]).first()
+            if specimen is None or not specimen.plant.visible_to(user):
+                raise serializers.ValidationError({"specimen_id": ["Specimen not found."]})
+            if has_id and specimen.plant_id != attrs["plant"].id:
+                raise serializers.ValidationError({"specimen_id": ["This specimen is a different plant."]})
+            attrs["specimen"] = specimen
+            attrs["plant"] = specimen.plant
 
-        # Location: both or neither when editing
-        if instance is not None and (("lat" in attrs) != ("lng" in attrs)):
+        # Location: both or neither. Required unless a specimen was picked (its anchor is used).
+        if ("lat" in attrs) != ("lng" in attrs):
             raise serializers.ValidationError({"lat": ["Send both lat and lng."]})
+        if instance is None and "lat" not in attrs and not has_specimen:
+            raise serializers.ValidationError({"lat": ["Send lat and lng, or pick a plant on the map (specimen_id)."]})
 
         # Bloom window
         start = attrs.get("bloom_start", getattr(instance, "bloom_start", None))
@@ -209,6 +242,8 @@ class SubmissionWriteSerializer(serializers.Serializer):
         if key is not None and not (instance is not None and key == instance.photo_key):
             if not key_belongs_to(key, user.id):
                 raise serializers.ValidationError({"photo_key": ["This photo key was not issued to you."]})
+            if Submission.objects.filter(photo_key=key).exists():
+                raise serializers.ValidationError({"photo_key": ["This photo was already submitted."]})
             storage = get_storage()
             if not storage.exists(key):
                 raise serializers.ValidationError({"photo_key": ["Photo not found in storage. Upload it first."]})
@@ -233,26 +268,6 @@ class SubmissionWriteSerializer(serializers.Serializer):
         ).first()
         return existing or Plant.objects.create(common_name=name, status=PlantStatus.PENDING, created_by=user)
 
-    def _ensure_primary_photo(self, submission):
-        if not submission.photos.filter(photo_key=submission.photo_key).exists():
-            SubmissionPhoto.objects.create(
-                submission=submission,
-                user=submission.user,
-                photo_key=submission.photo_key,
-                position=0,
-            )
-
-    def _add_photo(self, submission, photo_key, user):
-        self._ensure_primary_photo(submission)
-        next_position = (
-            submission.photos.order_by("-position").values_list("position", flat=True).first() or 0
-        ) + 1
-        SubmissionPhoto.objects.get_or_create(
-            submission=submission,
-            photo_key=photo_key,
-            defaults={"user": user, "position": next_position},
-        )
-
     def _publish_plant_for_submission(self, plant, submission):
         plant = Plant.objects.select_for_update().get(pk=plant.pk)
         fields = []
@@ -269,31 +284,35 @@ class SubmissionWriteSerializer(serializers.Serializer):
     @transaction.atomic
     def create(self, validated_data):
         user = self.context["request"].user
-        lat, lng = validated_data["lat"], validated_data["lng"]
-        plant = validated_data.get("plant")
-        name = validated_data.get("new_plant_name")
+        specimen = validated_data.get("specimen")
+        if "lat" in validated_data:
+            location = point(validated_data["lat"], validated_data["lng"])
+        else:
+            location = specimen.location   # picked from the map: use the specimen's coordinates
 
-        # A matching sighting already exists: attach this photo to the earliest one instead
-        # of creating another submission (and tell the client via `grouped`/`message`).
-        grouped = (
-            find_group_submission(lat, lng, plant=plant)
-            if plant is not None
-            else find_group_submission(lat, lng, name=name)
-        )
-        if grouped is not None:
-            grouped = Submission.objects.select_for_update().select_related("plant").get(pk=grouped.pk)
-            self._add_photo(grouped, validated_data["photo_key"], user)
-            grouped.save(update_fields=["updated_at"])
-            self._publish_plant_for_submission(grouped.plant, grouped)
-            grouped._grouped = True
-            return grouped
+        if specimen is not None:
+            plant, created = specimen.plant, False
+        else:
+            plant = validated_data.get("plant")
+            if plant is None:
+                # A typed name next to an existing plant of that name joins it (no duplicate plant).
+                specimen = find_named_specimen(validated_data["new_plant_name"], location)
+                plant = specimen.plant if specimen is not None else self._plant_for(validated_data, user)
+            if specimen is None:
+                specimen, created = specimen_for(plant.id, location)
+            else:
+                created = False
 
-        if plant is None:
-            plant = self._plant_for(validated_data, user)
+        already_contributed = Submission.objects.filter(
+            specimen=specimen, user=user, status=SubmissionStatus.APPROVED
+        ).exists()
         submission = Submission.objects.create(
             user=user,
             plant=plant,
-            location=point(lat, lng),
+            location=location,
+            specimen=specimen,
+            specimen_pinned="specimen" in validated_data,
+            observed_at=validated_data.get("observed_at") or timezone.now(),
             bloom_start=validated_data["bloom_start"],
             bloom_end=validated_data["bloom_end"],
             description=validated_data.get("description", ""),
@@ -307,12 +326,15 @@ class SubmissionWriteSerializer(serializers.Serializer):
             position=0,
         )
         self._publish_plant_for_submission(plant, submission)
-        add_reputation(
-            user.id,
-            settings.BLOOM["REP_SUBMISSION_APPROVED"],
-            ReputationEvent.Reason.SUBMISSION_APPROVED,
-            submission=submission,
-        )
+        # Reputation once per user per specimen, so re-submitting the same plant can't farm it.
+        if not already_contributed:
+            add_reputation(
+                user.id,
+                settings.BLOOM["REP_SUBMISSION_APPROVED"],
+                ReputationEvent.Reason.SUBMISSION_APPROVED,
+                submission=submission,
+            )
+        submission._grouped = not created
         return submission
 
     @transaction.atomic
@@ -320,16 +342,28 @@ class SubmissionWriteSerializer(serializers.Serializer):
         """Apply edits and publish them as a new revision."""
         user = self.context["request"].user
         old_photo_key = instance.photo_key
-        if "plant" in validated_data or "new_plant_name" in validated_data:
-            instance.plant = self._plant_for(validated_data, user)
+        old_specimen_id = instance.specimen_id
         if "lat" in validated_data:
             instance.location = point(validated_data["lat"], validated_data["lng"])
-        for field in ("bloom_start", "bloom_end", "description", "photo_key"):
+        if "specimen" in validated_data:
+            specimen = validated_data["specimen"]
+            instance.specimen, instance.specimen_pinned, instance.plant = specimen, True, specimen.plant
+            if "lat" not in validated_data:
+                instance.location = specimen.location
+        else:
+            if "plant" in validated_data or "new_plant_name" in validated_data:
+                instance.plant = self._plant_for(validated_data, user)
+            if "lat" in validated_data or "plant" in validated_data or "new_plant_name" in validated_data:
+                # New place or plant: regroup on save (a user-picked specimen no longer applies).
+                instance.specimen, instance.specimen_pinned = None, False
+        for field in ("observed_at", "bloom_start", "bloom_end", "description", "photo_key"):
             if field in validated_data:
                 setattr(instance, field, validated_data[field])
         instance.status = SubmissionStatus.APPROVED
         instance.revision += 1
         instance.save()
+        if instance.specimen_id != old_specimen_id:
+            prune_if_empty(old_specimen_id)
         if instance.photo_key != old_photo_key:
             primary = instance.photos.order_by("position", "created_at").first()
             if primary is None:
@@ -354,23 +388,26 @@ class SubmissionWriteSerializer(serializers.Serializer):
 
 class SubmissionCreatedSerializer(SubmissionPhotosMixin, serializers.ModelSerializer):
     plant = PlantMiniStatusSerializer()
+    specimen_id = serializers.UUIDField(read_only=True)
     photos = serializers.SerializerMethodField()
     grouped = serializers.SerializerMethodField()
     message = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
-        fields = ["id", "status", "revision", "plant", "photos", "grouped", "message", "created_at"]
+        fields = ["id", "status", "revision", "plant", "specimen_id", "observed_at", "photos", "grouped", "message",
+                  "created_at"]
 
     @extend_schema_field(serializers.BooleanField())
     def get_grouped(self, obj):
+        """True when the submission joined a plant already on the map."""
         return bool(getattr(obj, "_grouped", False))
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_message(self, obj):
         if not getattr(obj, "_grouped", False):
             return None
-        return f"Your photo was added to an existing sighting of {obj.plant.common_name}."
+        return f"Your sighting was added to a {obj.plant.common_name} already on the map."
 
 
 class SubmissionReportCreateSerializer(serializers.Serializer):

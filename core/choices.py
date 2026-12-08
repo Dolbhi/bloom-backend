@@ -37,11 +37,17 @@ class GrowthHabit(models.TextChoices):
     PALM = "palm"
 
 
-class SubmissionSource(models.TextChoices):
-    """Where a sighting came from. Users' own uploads are "user"; the rest are imported."""
+class ExternalSource(models.TextChoices):
+    """Open data sources that external sightings (specimens.ExternalSighting) are imported from."""
 
-    USER = "user"
     INATURALIST = "inaturalist"
+
+
+class DataSource(models.TextChoices):
+    """Where a specimen's current bloom comes from: our users, or only imported data."""
+
+    COMMUNITY = "community"
+    EXTERNAL = "external"
 
 
 class Decision(models.TextChoices):

@@ -74,6 +74,7 @@ INSTALLED_APPS = [
     "users",                       # custom user model (must exist before the first migrate)
     "plants",
     "submissions",
+    "specimens",                   # physical plants on the map + imported (external) sightings
     "moderation",
     "notifications",
 ]
@@ -304,9 +305,10 @@ BLOOM = {
     "DEFAULT_BLOOM_DURATION_DAYS": env_int("BLOOM_DEFAULT_DURATION_DAYS", 14),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
-    # A new photo is grouped into an existing sighting when its plant name matches and both
-    # coordinates are within this many degrees (roughly 11 m north/south at Melbourne's latitude).
-    "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
+    # A submission or external sighting joins the nearest specimen (physical plant) of the same
+    # species whose anchor point is within this many metres; otherwise it starts a new specimen.
+    # After changing it, run `manage.py regroup_specimens` to rebuild existing groups.
+    "SPECIMEN_RADIUS_M": env_float("SPECIMEN_RADIUS_M", 20),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }

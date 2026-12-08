@@ -108,7 +108,7 @@ class Command(BaseCommand):
                     scientific_name=sci,
                     defaults={"common_name": common, "description": desc, "status": PlantStatus.APPROVED},
                 )
-                for _ in range(3):
+                for i in range(3):
                     n += 1
                     lat = MELBOURNE[0] + rng.uniform(-0.15, 0.15)
                     lng = MELBOURNE[1] + rng.uniform(-0.2, 0.2)
@@ -121,6 +121,18 @@ class Command(BaseCommand):
                     SubmissionPhoto.objects.create(
                         submission=submission, user=user, photo_key=photo_key, position=0
                     )
+                    if i == 0:
+                        # A second person ~6 m away: joins the same specimen (one pin, two submissions).
+                        n += 1
+                        nearby_key = make_photo(n, rgb)
+                        nearby = Submission.objects.create(
+                            user=mod, plant=plant, location=point(lat + 0.00005, lng), bloom_start=start,
+                            bloom_end=end, photo_key=nearby_key, description=f"Same {common}, a day later.",
+                            observed_at=submission.observed_at + timedelta(days=1),
+                        )
+                        SubmissionPhoto.objects.create(
+                            submission=nearby, user=mod, photo_key=nearby_key, position=0
+                        )
 
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {len(PLANTS)} plants and {n} approved sightings.\n"

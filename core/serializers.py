@@ -23,7 +23,7 @@ class ContributorRepSerializer(ContributorSerializer):
 
 
 class PhotoCreditSerializer(serializers.Serializer):
-    """Credit for an imported photo (AGENTS.md 5.4). Built from Submission.photo_credit."""
+    """Credit for an imported photo (AGENTS.md 5.4). Built from ExternalSighting.photo_credit."""
 
     attribution = serializers.CharField()
     license = serializers.CharField()
@@ -37,9 +37,11 @@ class ReviewMiniSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
 
 
-def paginate_nested(request, queryset, serializer_class, context):
+def paginate_nested(request, queryset, serializer_class, context, ordering=None):
     """Paginated block inside a bigger response, e.g. the gallery inside plant details."""
     paginator = CursorPagination()
+    if ordering:
+        paginator.ordering = ordering
     page = paginator.paginate_queryset(queryset, request)
     data = serializer_class(page, many=True, context=context).data
     return {
