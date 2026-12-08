@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "plants",
     "submissions",
     "moderation",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -309,6 +310,11 @@ BLOOM = {
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }
+
+# --- Notifications ----------------------------------------------------------
+# Notifications are deliberately short-lived. `manage.py purge_notifications`
+# removes expired and dismissed rows so the table does not grow forever.
+NOTIFICATION_TTL_DAYS = env_int("NOTIFICATION_TTL_DAYS", 7)
 
 # --- Photo storage ----------------------------------------------------------
 # PHOTO_STORAGE=local -> files saved under MEDIA_ROOT and served by Django (local dev only;

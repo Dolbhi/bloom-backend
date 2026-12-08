@@ -608,8 +608,6 @@ There are no pollen or standalone prediction endpoints to cache. The frontend sh
 
 ### 6.6 Push devices and notifications
 
-> ⚠️ **Known issue (2026-12-07): not currently in the backend code.** The `notifications` app that implements this section (added in commit `e271b6a`, PR #47) was accidentally deleted from `main` by the merge commit `5f521ac` (PR #33). `/devices/` and `/notifications/` currently return `404`, and `purge_notifications` does not exist. The contract below is still the intended behaviour: restore the app from `e271b6a` (code, migration, URL include and `INSTALLED_APPS` entry), then remove this note. FE should keep mocking these endpoints until then.
-
 Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
@@ -810,8 +808,6 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-> ⚠️ Not currently in the backend code; see the known-issue note in 6.6.
-
 Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
@@ -902,7 +898,6 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 
 1. **Pollen data source:** before implementing 6.4, name the provider and confirm its licence allows display and caching.
 2. **Plant `allergen_level`:** before implementing this field, decide who curates it and which reference list to use.
-3. **Missing `notifications` app:** sections 6.6 and 8.8 are documented but their code was lost from `main` in merge `5f521ac`. Who restores it from `e271b6a`, and when? (See the note in 6.6.)
 
 ---
 
