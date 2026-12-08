@@ -377,12 +377,22 @@ class SubmissionWriteSerializer(serializers.Serializer):
                 primary.photo_key = instance.photo_key
                 primary.save(update_fields=["photo_key"])
         self._publish_plant_for_submission(instance.plant, instance)
-        add_reputation(
-            user.id,
-            settings.BLOOM["REP_SUBMISSION_APPROVED"],
-            ReputationEvent.Reason.SUBMISSION_APPROVED,
-            submission=instance,
+        # Same rule as create: once per user per specimen, and never twice for one submission.
+        already_rewarded = (
+            ReputationEvent.objects.filter(
+                submission=instance, reason=ReputationEvent.Reason.SUBMISSION_APPROVED
+            ).exists()
+            or Submission.objects.filter(
+                specimen_id=instance.specimen_id, user=user, status=SubmissionStatus.APPROVED
+            ).exclude(pk=instance.pk).exists()
         )
+        if not already_rewarded:
+            add_reputation(
+                user.id,
+                settings.BLOOM["REP_SUBMISSION_APPROVED"],
+                ReputationEvent.Reason.SUBMISSION_APPROVED,
+                submission=instance,
+            )
         return instance
 
 

@@ -56,7 +56,11 @@ def nearest_specimen(plant_id, location, radius=None):
 
 @transaction.atomic
 def specimen_for(plant_id, location, radius=None):
-    """The specimen an observation at `location` belongs to. Returns (specimen, created)."""
+    """The specimen an observation at `location` belongs to. Returns (specimen, created).
+
+    Call it inside the transaction that saves the observation, so the lock is held until the
+    observation exists (see ``prune_if_empty``).
+    """
     lock_plant(plant_id)
     found = nearest_specimen(plant_id, location, radius)
     if found is not None:
@@ -84,10 +88,19 @@ def find_named_specimen(name, location, radius=None):
     )
 
 
+@transaction.atomic
 def prune_if_empty(specimen_id):
-    """Delete an unlocked specimen that no longer has any observations."""
+    """Delete an unlocked specimen that no longer has any observations.
+
+    Takes the plant's lock first: otherwise a submission joining this specimen in another
+    transaction could see it, then fail to save because it was deleted in between.
+    """
     if specimen_id is None:
         return
+    plant_id = Specimen.objects.filter(pk=specimen_id).values_list("plant_id", flat=True).first()
+    if plant_id is None:
+        return
+    lock_plant(plant_id)
     Specimen.objects.filter(pk=specimen_id, locked=False, submissions__isnull=True,
                             external_sightings__isnull=True).delete()
 

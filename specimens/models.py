@@ -15,7 +15,7 @@ import uuid
 
 from django.contrib.gis.db import models as gis
 from django.contrib.postgres.indexes import GistIndex
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q
 
 from core.choices import ExternalSource
@@ -96,7 +96,11 @@ class ExternalSighting(models.Model):
         if self.specimen_id is None and self.location is not None and self.plant_id is not None:
             from .grouping import specimen_for
 
-            self.specimen, _ = specimen_for(self.plant_id, self.location)
+            # One transaction, so the plant's grouping lock is held until this row is saved.
+            with transaction.atomic():
+                self.specimen, _ = specimen_for(self.plant_id, self.location)
+                super().save(*args, **kwargs)
+            return
         super().save(*args, **kwargs)
 
     @property

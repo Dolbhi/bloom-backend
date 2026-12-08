@@ -459,6 +459,36 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         self.assertEqual(res.data["specimen_id"], str(neighbour.specimen_id))
         self.assertFalse(Specimen.objects.filter(pk=old_specimen).exists())
 
+    def test_resubmit_gives_no_reputation_if_already_rewarded(self):
+        ReputationEvent.objects.create(
+            user=self.owner, delta=10, reason=ReputationEvent.Reason.SUBMISSION_APPROVED, submission=self.sub
+        )
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.patch(self.url, {"description": "Again"}).status_code, 200)
+        self.assertEqual(
+            ReputationEvent.objects.filter(submission=self.sub, reason="submission_approved").count(), 1
+        )
+
+    def test_resubmit_gives_no_reputation_on_a_specimen_already_contributed_to(self):
+        make_submission(user=self.owner, plant=self.sub.plant, lat=self.sub.lat, lng=self.sub.lng)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.patch(self.url, {"description": "Same tree"}).status_code, 200)
+        self.assertFalse(ReputationEvent.objects.filter(submission=self.sub).exists())
+
+
+class PruneSpecimenTests(APITestCase):
+    def test_prunes_only_empty_unlocked_specimens(self):
+        from specimens.grouping import prune_if_empty
+
+        sub = make_submission()
+        empty = Specimen.objects.create(plant=sub.plant, location=sub.location)
+        locked = Specimen.objects.create(plant=sub.plant, location=sub.location, locked=True)
+        for specimen_id in (sub.specimen_id, empty.id, locked.id, None):
+            prune_if_empty(specimen_id)
+        self.assertTrue(Specimen.objects.filter(pk=sub.specimen_id).exists())
+        self.assertFalse(Specimen.objects.filter(pk=empty.id).exists())
+        self.assertTrue(Specimen.objects.filter(pk=locked.id).exists())
+
 
 class SubmissionReportTests(APITestCase):
     def setUp(self):
