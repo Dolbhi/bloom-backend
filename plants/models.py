@@ -91,6 +91,27 @@ class Plant(models.Model):
         return bool(user and user.is_authenticated and (user.can_moderate or self.created_by_id == user.id))
 
 
+class TrackedPlant(models.Model):
+    """A plant saved to a user's personal "Tracked" list."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tracked_plants")
+    plant = models.ForeignKey(Plant, on_delete=models.CASCADE, related_name="tracked_by")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "plant"], name="tracked_plant_user_plant_uq"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-created_at"], name="tracked_plant_user_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} tracks {self.plant}"
+
+
 class PlantEdit(models.Model):
     """A "Suggest edit" request on a plant (F12). Goes through moderation like a submission."""
 

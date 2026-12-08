@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.6.3
+**Contract version:** 0.7.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -333,10 +333,10 @@ There is no `/media/{media_id}/complete/` route or `ready` status. Photo process
 
 ### 4.2 Plant name search
 
-#### `GET /plants/search/?q=<text>` — Owner: BE
-Auth: none. Used for autocomplete on the submission form. Min `q` length 2. Returns at most 10.
+#### `GET /plants/search/?q=<text>&tracked=<bool>` — Owner: BE
+Auth: optional. Used for autocomplete on the submission form. Min `q` length 2. Returns at most 10.
 
-Response `200`: an array of `{ "id", "common_name", "scientific_name", "status" }`. Returns at most 10 matches. Approved plants and the caller's own pending plants can be returned. No `match` classification is provided, and approved plants are not filtered by whether they have approved submissions.
+Response `200`: an array of `{ "id", "common_name", "scientific_name", "status", "is_tracked" }`. Returns at most 10 matches. Approved plants and the caller's own pending plants can be returned. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers. The optional `tracked` filter behaves like 7.1: `true` returns only the caller's tracked plants (requires authentication, otherwise `401`), `false` excludes them. No `match` classification is provided, and approved plants are not filtered by whether they have approved submissions.
 
 ### 4.3 Create submission
 
@@ -458,6 +458,7 @@ Response `200`:
   "growth_habit": "tree",
   "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
+  "is_tracked": false,
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "hero_photo_credit": null,
   "prediction": {
@@ -492,7 +493,7 @@ Response `200`:
 ```
 `submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
 
-`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`.
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
 
 The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
@@ -675,8 +676,8 @@ Both action endpoints return `404` for another user's notification. Notification
 
 ### 7.1 Plant list
 
-#### `GET /plants/` — Owner: BE
-Auth: optional. Returns approved plants only. Cursor pagination uses the `cursor` and `limit` parameters.
+#### `GET /plants/?tracked=<bool>` — Owner: BE
+Auth: optional. Returns approved plants only. Cursor pagination uses the `cursor` and `limit` parameters. The optional `tracked` filter restricts the list to (`true`) or excludes (`false`) the caller's tracked plants; `true` requires authentication and returns `401` for anonymous callers.
 
 Response `200`:
 ```json
@@ -691,15 +692,16 @@ Response `200`:
       "description": "Plant description.",
       "family": "Fabaceae",
       "growth_habit": "tree",
-      "flowering_months": ["07", "08", "09", "10", "11"]
+      "flowering_months": ["07", "08", "09", "10", "11"],
+      "is_tracked": false
     }
   ]
 }
 ```
 
-`family`, `growth_habit` and `flowering_months` are described in 5.1.
+`family`, `growth_habit` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
 
-Plant filters (`q`, bloom, distance/radius, allergen, and pending status) are unimplemented. Allergen level are not returned.
+Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented. Allergen level is not returned.
 
 ### 7.2 Map pins
 
@@ -734,6 +736,28 @@ Response `200`:
 
 ### 7.3 Filter presets (optional, Category 7)
 Filters are persisted on-device by FE (last used). No server endpoint is required for v1.
+
+### 7.4 Tracked plants
+
+Users can save plants to a personal "Tracked" list. Tracking is a personal preference, so it needs a bearer token but not a verified email address. Plants that are not visible to the caller return `404`.
+
+#### `GET /plants/tracked/?cursor=&limit=` — Owner: BE
+Auth: bearer. Returns the caller's tracked plants, newest first, cursor-paginated. Results use the same shape as 7.1, with `is_tracked` always `true`.
+
+#### `POST /plants/{id}/track/` — Owner: BE
+Auth: bearer. Adds the plant to the caller's tracked list. Idempotent: returns `201` when newly tracked and `200` when it was already tracked.
+
+Response `201` / `200`:
+```json
+{
+  "plant_id": "...",
+  "is_tracked": true,
+  "tracked_at": "2026-12-08T04:15:00Z"
+}
+```
+
+#### `DELETE /plants/{id}/track/` — Owner: BE
+Auth: bearer. Removes the plant from the caller's tracked list. Idempotent; returns `204` even when the plant was not tracked.
 
 ---
 
@@ -917,3 +941,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |
 | 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
 | 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
+| 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
