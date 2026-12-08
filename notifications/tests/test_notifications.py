@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APITestCase
 
 from core.tests.factories import make_moderator, make_plant, make_submission, make_user
@@ -132,6 +133,8 @@ class NotificationEndpointTests(APITestCase):
         second = self.client.post(f"/api/v1/notifications/{notification.id}/read")
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.data["read_at"], second.data["read_at"])
+        notification.refresh_from_db()
+        self.assertEqual(notification.read_at, parse_datetime(first.data["read_at"]))
 
     def test_dismiss_removes_from_list_and_is_idempotent(self):
         notification = self.make()
@@ -142,6 +145,8 @@ class NotificationEndpointTests(APITestCase):
         second = self.client.post(f"/api/v1/notifications/{notification.id}/dismiss")
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.data["dismissed_at"], second.data["dismissed_at"])
+        notification.refresh_from_db()
+        self.assertEqual(notification.dismissed_at, parse_datetime(first.data["dismissed_at"]))
 
         self.assertEqual(self.client.get("/api/v1/notifications").data["results"], [])
 

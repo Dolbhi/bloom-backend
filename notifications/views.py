@@ -86,7 +86,11 @@ class _NotificationActionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self, request, pk):
-        return get_object_or_404(Notification, pk=pk, user=request.user)
+        return get_object_or_404(
+            Notification.objects.select_for_update(),
+            pk=pk,
+            user=request.user,
+        )
 
 
 class NotificationReadView(_NotificationActionView):
