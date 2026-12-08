@@ -195,6 +195,16 @@ class SuggestEditTests(APITestCase):
             res = self.client.post(f"/api/v1/plants/{plant.id}/edits", {"proposed_changes": changes})
             self.assertEqual(res.status_code, 400, changes)
 
+    def test_unverified_user_cannot_suggest_edit(self):
+        plant = make_plant()
+        self.client.force_authenticate(make_user(is_email_verified=False))
+        res = self.client.post(
+            f"/api/v1/plants/{plant.id}/edits",
+            {"proposed_changes": {"scientific_name": "Acacia pycnantha"}},
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(PlantEdit.objects.count(), 0)
+
 
 class CalendarTests(APITestCase):
     def test_now_soon_timeline(self):
