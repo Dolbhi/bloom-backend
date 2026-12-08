@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from core.choices import DECISION_TO_STATUS, Decision, ModerationStatus, SubmissionStatus
 from core.exceptions import Conflict, UnprocessableEntity
+from notifications.services import notify_submission_reviewed
 from plants.models import EDITABLE_PLANT_FIELDS, Plant, PlantEdit
 from submissions.models import Submission, SubmissionReport
 
@@ -134,6 +135,7 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
             decision=decision,
             comment=(comment or "").strip(),
         )
+        notify_submission_reviewed(submission, review)
 
         changes = []
         resolved_at = timezone.now()

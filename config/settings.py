@@ -262,6 +262,7 @@ SPECTACULAR_SETTINGS = {
         "PlantStatusEnum": "core.choices.PlantStatus",
         "SubmissionStatusEnum": "core.choices.SubmissionStatus",
         "SubmissionReportStatusEnum": "submissions.models.SubmissionReport.Status",
+        "NotificationKindEnum": "notifications.models.Notification.Kind",
     },
 }
 
