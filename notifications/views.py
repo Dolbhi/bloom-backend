@@ -1,4 +1,4 @@
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -81,25 +81,38 @@ class NotificationListView(APIView):
         return paginator.get_paginated_response(NotificationSerializer(page, many=True).data)
 
 
-class NotificationReadView(APIView):
+class _NotificationActionView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, pk):
+        return get_object_or_404(
+            Notification.objects.select_for_update(),
+            pk=pk,
+            user=request.user,
+        )
+
+
+class NotificationReadView(_NotificationActionView):
+    """Mark a notification read. Idempotent."""
 
     @extend_schema(request=OpenApiTypes.NONE, responses=NotificationSerializer, tags=["notifications"])
     def post(self, request, pk):
-        notification = get_object_or_404(Notification, pk=pk, user=request.user)
-        if not notification.is_read:
-            notification.read_at = timezone.now()
-            notification.save(update_fields=["read_at"])
+        with transaction.atomic():
+            notification = self.get_object(request, pk)
+            if notification.read_at is None:
+                notification.read_at = timezone.now()
+                notification.save(update_fields=["read_at"])
         return Response(NotificationSerializer(notification).data)
 
 
-class NotificationDismissView(APIView):
-    permission_classes = [IsAuthenticated]
+class NotificationDismissView(_NotificationActionView):
+    """Dismiss a notification. Idempotent; dismissed items leave the list."""
 
     @extend_schema(request=OpenApiTypes.NONE, responses=NotificationSerializer, tags=["notifications"])
     def post(self, request, pk):
-        notification = get_object_or_404(Notification, pk=pk, user=request.user)
-        if notification.dismissed_at is None:
-            notification.dismissed_at = timezone.now()
-            notification.save(update_fields=["dismissed_at"])
+        with transaction.atomic():
+            notification = self.get_object(request, pk)
+            if notification.dismissed_at is None:
+                notification.dismissed_at = timezone.now()
+                notification.save(update_fields=["dismissed_at"])
         return Response(NotificationSerializer(notification).data)

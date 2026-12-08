@@ -910,7 +910,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
 
@@ -1022,4 +1022,5 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
 | 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
 | 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
+| 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |
 | 0.8.0 | 2026-12-08 | **Breaking.** Specimens (physical plants): every submission is its own record, linked to a specimen within `SPECIMEN_RADIUS_M` (20 m) instead of being merged into an earlier submission (4.3). New optional `specimen_id` and `observed_at` on create; `lat`/`lng` optional with `specimen_id`; `specimen_id` and `observed_at` on submission responses. Map pins are now one per specimen with a new shape (7.2); new `GET /specimens/{id}/` (7.5). Imported sightings move out of submissions into external sightings (5.4): `photo_credit` is removed from submission and gallery shapes, submission counts exclude imports, the plant hero falls back to an imported photo. `PLANT_MATCH_DEGREES` replaced by `SPECIMEN_RADIUS_M`. |

@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 from django.core import mail
 from django.core.cache import cache
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from core.tests.factories import make_plant, make_submission, make_user
 
@@ -138,9 +141,30 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(
             self.client.post("/api/v1/auth/refresh", {"refresh": theirs["refresh"]}).status_code, 200)
 
+    def test_logout_rejects_malformed_and_expired_refresh(self):
+        tokens = self.signup().data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": "not-a-token"}).status_code, 400)
+
+        expired = RefreshToken(tokens["refresh"])
+        expired.set_exp(lifetime=timedelta(seconds=-1))
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": str(expired)}).status_code, 400)
+
 
 class MeTests(APITestCase):
     def test_requires_login(self):
+        self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+    def test_rejects_invalid_and_expired_access_tokens(self):
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer not-a-real-token")
+        self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+        expired = AccessToken.for_user(make_user())
+        expired.set_exp(lifetime=timedelta(seconds=-1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired}")
         self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
 
     def test_profile_lists_own_submissions(self):

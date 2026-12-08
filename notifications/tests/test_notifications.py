@@ -6,7 +6,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from core.tests.factories import make_user
+from core.tests.factories import make_moderator, make_plant, make_submission, make_user
 from notifications.models import Device, Notification
 from notifications.services import notify
 
@@ -15,6 +15,47 @@ def make_notification(user, **extra):
     extra.setdefault("kind", Notification.Kind.BLOOM_ALERT)
     extra.setdefault("title", "Bloom alert")
     return Notification.objects.create(user=user, **extra)
+
+
+class SubmissionReviewNotificationTests(APITestCase):
+    def setUp(self):
+        self.author = make_user()
+        self.moderator = make_moderator()
+        self.submission = make_submission(user=self.author, plant=make_plant("Golden Wattle"))
+        self.client.force_authenticate(self.moderator)
+
+    def decide(self, submission, decision, comment=""):
+        return self.client.post(
+            f"/api/v1/moderation/submissions/{submission.id}/decision",
+            {"decision": decision, "comment": comment},
+        )
+
+    def test_removing_a_submission_notifies_the_author(self):
+        response = self.decide(self.submission, "remove", "Photo is misleading.")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        notification = Notification.objects.get(user=self.author)
+        self.assertEqual(notification.kind, Notification.Kind.SYSTEM)
+        self.assertIn("Golden Wattle", notification.title)
+        self.assertIn("Photo is misleading.", notification.body)
+        self.assertEqual(notification.data["submission_id"], str(self.submission.id))
+        self.assertEqual(notification.data["decision"], "remove")
+        self.assertGreater(notification.expires_at, timezone.now())
+        self.assertFalse(Notification.objects.filter(user=self.moderator).exists())
+
+    def test_restoring_a_hidden_submission_notifies_the_author(self):
+        hidden = make_submission(user=self.author, plant=make_plant("Silver Wattle"), status="hidden")
+        response = self.decide(hidden, "approve", "Reports were mistaken.")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        notification = Notification.objects.get(user=self.author, data__submission_id=str(hidden.id))
+        self.assertEqual(notification.data["decision"], "approve")
+        self.assertIn("Silver Wattle", notification.title)
+
+    def test_failed_decision_does_not_create_a_notification(self):
+        response = self.decide(make_submission(), "approve")
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(Notification.objects.exists())
 
 
 class DeviceEndpointTests(APITestCase):

@@ -49,6 +49,11 @@ class UploadTests(TempMediaMixin, APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10}).status_code, 401)
 
+    def test_presign_rejects_unverified_user(self):
+        self.client.force_authenticate(make_user(is_email_verified=False))
+        res = self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10})
+        self.assertEqual(res.status_code, 403)
+
 
 class CreateSubmissionTests(TempMediaMixin, APITestCase):
     def setUp(self):
