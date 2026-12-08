@@ -64,6 +64,14 @@ class EmailVerificationTests(APITestCase):
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_email_verified)
 
+    def test_expired_token_is_rejected(self):
+        with self.settings(PASSWORD_RESET_TIMEOUT=-1):
+            res = self.verify()
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("token", res.data)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_email_verified)
+
     def test_unknown_uid_is_rejected(self):
         res = self.verify(uid="not-a-uid")
         self.assertEqual(res.status_code, 400)
@@ -101,6 +109,12 @@ class ResendVerificationTests(APITestCase):
     def test_verified_account_does_not_get_another_email(self):
         make_user("verified@example.com", is_email_verified=True)
         res = self.client.post("/api/v1/auth/resend-verification", {"email": "verified@example.com"})
+        self.assertEqual(res.status_code, 202)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_inactive_account_does_not_get_an_email(self):
+        make_user("inactive@example.com", is_active=False)
+        res = self.client.post("/api/v1/auth/resend-verification", {"email": "inactive@example.com"})
         self.assertEqual(res.status_code, 202)
         self.assertEqual(len(mail.outbox), 0)
 
