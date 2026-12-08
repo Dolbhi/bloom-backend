@@ -249,6 +249,7 @@ class PlantDetailView(APIView):
             "description": plant.description,
             "family": plant.family,
             "growth_habit": plant.growth_habit,
+            "allergen_level": plant.allergen_level,
             "flowering_months": months_out(plant.flowering_months),
             "status": plant.status,
             "is_tracked": is_tracked,

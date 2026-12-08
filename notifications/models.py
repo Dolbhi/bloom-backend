@@ -82,3 +82,69 @@ class Notification(models.Model):
     @property
     def is_expired(self):
         return self.expires_at <= timezone.now()
+
+
+class AlertPreference(models.Model):
+    """Where and how a user wants bloom and hay-fever alerts.
+
+    A row is created lazily the first time the user opens the preferences endpoint.
+    Alerts only run for rows that have a location, so users opt in by setting lat/lng.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="alert_preference"
+    )
+    # Saved location used for alert queries. Null until the user shares a location.
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    radius_km = models.PositiveSmallIntegerField(default=50)
+    bloom_alerts_enabled = models.BooleanField(default=True)
+    hay_fever_alerts_enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            # Both coordinates or neither, mirroring ?lat=/?lng= on the read endpoints.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(latitude__isnull=True, longitude__isnull=True)
+                    | models.Q(latitude__isnull=False, longitude__isnull=False)
+                ),
+                name="alert_preference_location_complete",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(radius_km__gte=1) & models.Q(radius_km__lte=500),
+                name="alert_preference_radius_valid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Alert preferences for {self.user}"
+
+
+class AlertDispatch(models.Model):
+    """One already-sent alert, so a daily run does not notify about the same plant twice."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="alert_dispatches")
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE, related_name="alert_dispatches")
+    kind = models.CharField(max_length=30, choices=Notification.Kind.choices)
+    sent_on = models.DateField(default=timezone.localdate)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-sent_on", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "plant", "kind", "sent_on"],
+                name="alert_dispatch_user_plant_kind_day_uq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "kind", "sent_on"], name="alert_dispatch_user_kind_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.kind} for {self.user} / {self.plant} on {self.sent_on}"

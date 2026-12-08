@@ -11,8 +11,14 @@ from rest_framework.views import APIView
 from core import params
 from core.pagination import CURSOR_PARAMETERS, CursorPagination
 
+from .alerts import get_alert_preference
 from .models import Device, Notification
-from .serializers import DeviceRegisterSerializer, DeviceSerializer, NotificationSerializer
+from .serializers import (
+    AlertPreferenceSerializer,
+    DeviceRegisterSerializer,
+    DeviceSerializer,
+    NotificationSerializer,
+)
 
 
 class DeviceCollectionView(APIView):
@@ -116,3 +122,36 @@ class NotificationDismissView(_NotificationActionView):
                 notification.dismissed_at = timezone.now()
                 notification.save(update_fields=["dismissed_at"])
         return Response(NotificationSerializer(notification).data)
+
+
+class AlertPreferenceView(APIView):
+    """Read or update where/how the caller receives bloom and hay-fever alerts.
+
+    ``GET`` creates the defaults on first use. Saving ``lat``/``lng`` opts the user
+    into the alert engine; sending both as ``null`` pauses location-based alerts.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _payload(self, request):
+        preference = get_alert_preference(request.user)
+        return AlertPreferenceSerializer(preference).data
+
+    @extend_schema(responses=AlertPreferenceSerializer, tags=["notifications"])
+    def get(self, request):
+        return Response(self._payload(request))
+
+    def _update(self, request, partial):
+        preference = get_alert_preference(request.user)
+        serializer = AlertPreferenceSerializer(preference, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @extend_schema(request=AlertPreferenceSerializer, responses=AlertPreferenceSerializer, tags=["notifications"])
+    def put(self, request):
+        return self._update(request, partial=False)
+
+    @extend_schema(request=AlertPreferenceSerializer, responses=AlertPreferenceSerializer, tags=["notifications"])
+    def patch(self, request):
+        return self._update(request, partial=True)

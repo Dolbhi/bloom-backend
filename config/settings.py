@@ -254,7 +254,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.4.2",
+    "VERSION": "0.8.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -310,6 +310,8 @@ BLOOM = {
     "PLANT_MATCH_DEGREES": env_float("PLANT_MATCH_DEGREES", 0.0001),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
+    # Do not send another alert for the same plant/kind until this many days have passed.
+    "ALERT_COOLDOWN_DAYS": env_int("BLOOM_ALERT_COOLDOWN_DAYS", 7),
 }
 
 # --- Notifications ----------------------------------------------------------

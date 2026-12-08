@@ -9,14 +9,21 @@ from .models import Plant, PlantEdit, TrackedPlant
 
 @admin.register(Plant)
 class PlantAdmin(admin.ModelAdmin):
-    list_display = ("id", "common_name", "scientific_name", "family", "growth_habit", "status", "created_by",
-                    "created_at")
-    list_filter = ("status", "growth_habit")
+    list_display = ("id", "common_name", "scientific_name", "family", "growth_habit", "allergen_level",
+                    "status", "created_by", "created_at")
+    list_filter = ("status", "growth_habit", "allergen_level")
     search_fields = ("common_name", "scientific_name", "family")
     raw_id_fields = ("created_by", "hero_submission")
     readonly_fields = ("created_at", "updated_at")
     fieldsets = (
         (None, {"fields": ("common_name", "scientific_name", "description", "status")}),
+        (
+            "Traits",
+            {
+                "fields": ("family", "growth_habit", "allergen_level", "flowering_months"),
+                "description": "allergen_level drives hay-fever alerts for users nearby.",
+            },
+        ),
         ("Photos and ownership", {"fields": ("hero_submission", "created_by")}),
         (
             "Bloom prediction parameters",
