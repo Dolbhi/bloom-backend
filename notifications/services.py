@@ -38,10 +38,11 @@ def notify_submission_reviewed(submission, review):
     if review.comment:
         body = f"{body} Moderator note: {review.comment}"
 
+    title_max = Notification._meta.get_field("title").max_length
     return notify(
         submission.user,
         kind=Notification.Kind.SYSTEM,
-        title=title[:120],
+        title=title[:title_max],
         body=body,
         data={
             "submission_id": str(submission.id),
