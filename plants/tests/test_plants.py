@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from core.tests.factories import make_moderator, make_plant, make_submission, make_user
-from plants.models import PlantEdit
+from plants.models import PlantEdit, TrackedPlant
 from submissions.models import SubmissionPhoto
 
 
@@ -28,6 +28,7 @@ class PlantListTests(APITestCase):
                     "family": "",
                     "growth_habit": None,
                     "flowering_months": [],
+                    "is_tracked": False,
                 },
                 {
                     "id": str(second.id),
@@ -37,6 +38,7 @@ class PlantListTests(APITestCase):
                     "family": "",
                     "growth_habit": None,
                     "flowering_months": [],
+                    "is_tracked": False,
                 },
             ],
         )
@@ -216,3 +218,78 @@ class CalendarTests(APITestCase):
         res = self.client.get("/api/v1/calendar", {"lat": 51.5, "lng": -0.1, "season": "winter"})
         self.assertEqual(res.data["months"], ["12", "01", "02"])
         self.assertEqual(res.data["hemisphere"], "northern")
+
+
+class TrackedPlantTests(APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.plant = make_plant("Golden Wattle", "Acacia pycnantha")
+        self.other = make_plant("Silver Wattle", "Acacia dealbata")
+
+    def test_requires_authentication(self):
+        self.assertEqual(self.client.post(f"/api/v1/plants/{self.plant.id}/track").status_code, 401)
+        self.assertEqual(self.client.delete(f"/api/v1/plants/{self.plant.id}/track").status_code, 401)
+        self.assertEqual(self.client.get("/api/v1/plants/tracked").status_code, 401)
+
+    def test_track_and_untrack(self):
+        self.client.force_authenticate(self.user)
+
+        res = self.client.post(f"/api/v1/plants/{self.plant.id}/track")
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["plant_id"], str(self.plant.id))
+        self.assertTrue(res.data["is_tracked"])
+        self.assertTrue(TrackedPlant.objects.filter(user=self.user, plant=self.plant).exists())
+
+        again = self.client.post(f"/api/v1/plants/{self.plant.id}/track")
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertEqual(TrackedPlant.objects.count(), 1)
+
+        tracked = self.client.get("/api/v1/plants/tracked")
+        self.assertEqual(tracked.status_code, 200, tracked.data)
+        self.assertEqual([p["id"] for p in tracked.data["results"]], [str(self.plant.id)])
+        self.assertTrue(tracked.data["results"][0]["is_tracked"])
+
+        detail = self.client.get(f"/api/v1/plants/{self.plant.id}")
+        self.assertTrue(detail.data["is_tracked"])
+
+        removed = self.client.delete(f"/api/v1/plants/{self.plant.id}/track")
+        self.assertEqual(removed.status_code, 204)
+        self.assertFalse(TrackedPlant.objects.filter(user=self.user, plant=self.plant).exists())
+        self.assertEqual(self.client.delete(f"/api/v1/plants/{self.plant.id}/track").status_code, 204)
+
+    def test_tracked_filter_on_list_and_search(self):
+        self.client.force_authenticate(self.user)
+        self.client.post(f"/api/v1/plants/{self.plant.id}/track")
+
+        listed = self.client.get("/api/v1/plants", {"tracked": "true"})
+        self.assertEqual([p["id"] for p in listed.data["results"]], [str(self.plant.id)])
+
+        untracked = self.client.get("/api/v1/plants", {"tracked": "false"})
+        self.assertEqual({p["id"] for p in untracked.data["results"]}, {str(self.other.id)})
+
+        found = self.client.get("/api/v1/plants/search", {"q": "wattle", "tracked": "true"})
+        self.assertEqual([p["id"] for p in found.data], [str(self.plant.id)])
+        self.assertTrue(found.data[0]["is_tracked"])
+
+    def test_tracked_filter_requires_authentication(self):
+        self.assertEqual(self.client.get("/api/v1/plants", {"tracked": "true"}).status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/v1/plants/search", {"q": "wattle", "tracked": "true"}).status_code, 401
+        )
+
+    def test_cannot_track_invisible_plant(self):
+        hidden = make_plant("Hidden plant", status="pending", created_by=make_user())
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.client.post(f"/api/v1/plants/{hidden.id}/track").status_code, 404)
+
+    def test_tracked_list_is_paginated(self):
+        plants = [make_plant(f"Tracked {name}") for name in "ABC"]
+        self.client.force_authenticate(self.user)
+        for plant in plants:
+            self.client.post(f"/api/v1/plants/{plant.id}/track")
+        first = self.client.get("/api/v1/plants/tracked", {"limit": 2})
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(len(first.data["results"]), 2)
+        self.assertIsNotNone(first.data["next"])
+        second = self.client.get(first.data["next"])
+        self.assertEqual(len(second.data["results"]), 1)
