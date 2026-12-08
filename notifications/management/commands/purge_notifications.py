@@ -6,16 +6,15 @@ from notifications.models import Notification
 
 
 class Command(BaseCommand):
-    help = "Delete expired and dismissed notifications. Use --dry-run to only count them."
+    help = "Delete expired or dismissed notifications so they do not persist forever."
 
     def add_arguments(self, parser):
-        parser.add_argument("--dry-run", action="store_true", help="Report how many would be deleted.")
+        parser.add_argument("--dry-run", action="store_true", help="Report how many rows would be deleted.")
 
     def handle(self, *args, **options):
         stale = Notification.objects.filter(Q(expires_at__lte=timezone.now()) | Q(dismissed_at__isnull=False))
         count = stale.count()
-        if options["dry_run"]:
-            self.stdout.write(f"Would delete {count} notification(s).")
-            return
-        deleted, _ = stale.delete()
-        self.stdout.write(f"Deleted {deleted} notification(s).")
+        if not options["dry_run"]:
+            stale.delete()
+        verb = "Would delete" if options["dry_run"] else "Deleted"
+        self.stdout.write(f"{verb} {count} notification(s).")

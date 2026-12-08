@@ -1,4 +1,3 @@
-"""Creating notifications. Kept out of the views so other apps can reuse it."""
 from datetime import timedelta
 
 from django.conf import settings
@@ -9,17 +8,16 @@ from core.choices import Decision
 from .models import Notification
 
 
-def create_notification(user, *, kind, title, body="", data=None, ttl_days=None):
-    """Store one notification. Expiry defaults to the configured TTL."""
-    if ttl_days is None:
-        ttl_days = settings.BLOOM["NOTIFICATION_TTL_DAYS"]
+def notify(user, *, title, body="", kind=Notification.Kind.SYSTEM, data=None, ttl_days=None):
+    """Create a notification for ``user``. Push delivery is a later step."""
+    days = settings.NOTIFICATION_TTL_DAYS if ttl_days is None else ttl_days
     return Notification.objects.create(
         user=user,
         kind=kind,
-        title=title[:120],
+        title=title,
         body=body,
         data=data or {},
-        expires_at=timezone.now() + timedelta(days=ttl_days),
+        expires_at=timezone.now() + timedelta(days=days),
     )
 
 
@@ -40,10 +38,10 @@ def notify_submission_reviewed(submission, review):
     if review.comment:
         body = f"{body} Moderator note: {review.comment}"
 
-    return create_notification(
+    return notify(
         submission.user,
         kind=Notification.Kind.SYSTEM,
-        title=title,
+        title=title[:120],
         body=body,
         data={
             "submission_id": str(submission.id),

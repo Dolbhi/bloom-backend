@@ -25,6 +25,25 @@ class PlantStatus(models.TextChoices):
     APPROVED = "approved"
 
 
+class GrowthHabit(models.TextChoices):
+    """Simplified plant type. Imported from AusTraits `plant_growth_form` (see plants/sources/austraits.py)."""
+
+    TREE = "tree"
+    SHRUB = "shrub"
+    HERB = "herb"
+    GRASS = "grass"        # grasses, sedges, rushes (AusTraits "graminoid")
+    CLIMBER = "climber"
+    FERN = "fern"
+    PALM = "palm"
+
+
+class SubmissionSource(models.TextChoices):
+    """Where a sighting came from. Users' own uploads are "user"; the rest are imported."""
+
+    USER = "user"
+    INATURALIST = "inaturalist"
+
+
 class Decision(models.TextChoices):
     APPROVE = "approve"
     REQUEST_CHANGES = "request_changes"

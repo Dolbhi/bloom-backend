@@ -144,7 +144,7 @@ DATABASES = {
 
 # Supabase exposes every table in "public" through its own Data API. The app doesn't use that API,
 # so after each migrate core/db.py turns on Row Level Security (no policies = API sees nothing).
-# Django connects as the table owner, which RLS doesn't restrict.
+# Django's table-owner connection bypasses RLS; non-owner API roles see no rows.
 DATABASE_ENABLE_RLS = os.environ.get("DATABASE_ENABLE_RLS", "True") == "True"
 
 # Only needed when running outside Docker and GeoDjango can't find GDAL/GEOS on its own
@@ -313,6 +313,11 @@ BLOOM = {
     # Notifications disappear from the list after this many days.
     "NOTIFICATION_TTL_DAYS": env_int("NOTIFICATION_TTL_DAYS", 7),
 }
+
+# --- Notifications ----------------------------------------------------------
+# Notifications are deliberately short-lived. `manage.py purge_notifications`
+# removes expired and dismissed rows so the table does not grow forever.
+NOTIFICATION_TTL_DAYS = env_int("NOTIFICATION_TTL_DAYS", 7)
 
 # --- Photo storage ----------------------------------------------------------
 # PHOTO_STORAGE=local -> files saved under MEDIA_ROOT and served by Django (local dev only;

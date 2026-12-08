@@ -4,14 +4,15 @@ from rest_framework.exceptions import APIException
 from core.choices import Decision
 from moderation.services import decide_plant_edit
 
-from .models import Plant, PlantEdit
+from .models import Plant, PlantEdit, TrackedPlant
 
 
 @admin.register(Plant)
 class PlantAdmin(admin.ModelAdmin):
-    list_display = ("id", "common_name", "scientific_name", "status", "created_by", "created_at")
-    list_filter = ("status",)
-    search_fields = ("common_name", "scientific_name")
+    list_display = ("id", "common_name", "scientific_name", "family", "growth_habit", "status", "created_by",
+                    "created_at")
+    list_filter = ("status", "growth_habit")
+    search_fields = ("common_name", "scientific_name", "family")
     raw_id_fields = ("created_by", "hero_submission")
     readonly_fields = ("created_at", "updated_at")
     fieldsets = (
@@ -57,3 +58,11 @@ class PlantEditAdmin(admin.ModelAdmin):
     raw_id_fields = ("plant", "user")
     readonly_fields = ("status", "created_at", "updated_at")
     actions = [approve, reject]
+
+
+@admin.register(TrackedPlant)
+class TrackedPlantAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "plant", "created_at")
+    list_select_related = ("user", "plant")
+    raw_id_fields = ("user", "plant")
+    readonly_fields = ("created_at",)

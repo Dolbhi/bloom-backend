@@ -1,12 +1,17 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.utils import timezone
+
+
+def default_expires_at():
+    return timezone.now() + timedelta(days=settings.NOTIFICATION_TTL_DAYS)
 
 
 class Device(models.Model):
-    """An Expo push token registered by a signed-in user."""
+    """An Expo push token registered by a signed-in user's phone."""
 
     class Platform(models.TextChoices):
         IOS = "ios"
@@ -21,22 +26,25 @@ class Device(models.Model):
 
     class Meta:
         ordering = ["-updated_at"]
-        constraints = [
-            models.CheckConstraint(condition=Q(platform__in=["ios", "android"]), name="device_platform_valid"),
-        ]
         indexes = [
-            models.Index(fields=["user", "-updated_at"], name="device_user_idx"),
+            models.Index(fields=["user", "-updated_at"], name="device_user_updated_idx"),
         ]
 
     def __str__(self):
-        return f"{self.platform} device for {self.user_id}"
+        return f"{self.platform} device for {self.user}"
+
+
+class NotificationQuerySet(models.QuerySet):
+    def active(self):
+        """Notifications the user can still see: not dismissed and not expired."""
+        return self.filter(dismissed_at__isnull=True, expires_at__gt=timezone.now())
 
 
 class Notification(models.Model):
-    """A short-lived message attached to a user's account.
+    """A short-lived in-app/push message.
 
-    Push delivery is not implemented yet, but the stored notification is what the
-    app polls, and it carries the data a future push worker would send.
+    ``expires_at`` keeps the table bounded: a cleanup command removes expired and
+    dismissed rows, so notifications never persist forever.
     """
 
     class Kind(models.TextChoices):
@@ -46,26 +54,22 @@ class Notification(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications")
-    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.SYSTEM)
+    kind = models.CharField(max_length=30, choices=Kind.choices, default=Kind.SYSTEM)
     title = models.CharField(max_length=120)
     body = models.TextField(blank=True, default="")
     data = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(default=default_expires_at)
     read_at = models.DateTimeField(null=True, blank=True)
     dismissed_at = models.DateTimeField(null=True, blank=True)
 
+    objects = NotificationQuerySet.as_manager()
+
     class Meta:
         ordering = ["-created_at"]
-        constraints = [
-            models.CheckConstraint(
-                condition=Q(kind__in=["bloom_alert", "hay_fever_alert", "system"]),
-                name="notification_kind_valid",
-            ),
-        ]
         indexes = [
-            models.Index(fields=["user", "-created_at"], name="notification_user_idx"),
-            models.Index(fields=["user", "read_at"], name="notification_unread_idx"),
+            models.Index(fields=["user", "-created_at"], name="notif_user_created_idx"),
+            models.Index(fields=["expires_at"], name="notif_expires_idx"),
         ]
 
     def __str__(self):
@@ -74,3 +78,7 @@ class Notification(models.Model):
     @property
     def is_read(self):
         return self.read_at is not None
+
+    @property
+    def is_expired(self):
+        return self.expires_at <= timezone.now()

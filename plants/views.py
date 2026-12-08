@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.search import TrigramWordSimilarity
+from django.db import IntegrityError
 from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from django.db.models.functions import Coalesce, Greatest
 from django.http import Http404
@@ -8,8 +9,8 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import AllowAny
+from rest_framework.exceptions import NotAuthenticated, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -22,9 +23,16 @@ from core.storage import photo_url
 from submissions.models import SubmissionPhoto
 from submissions.serializers import GallerySubmissionSerializer
 
-from .models import Plant
+from .models import Plant, TrackedPlant
 from .prediction import predict_for_plant, predict_nearby, public
-from .serializers import PlantEditCreateSerializer, PlantListSerializer, PlantSearchSerializer
+from .serializers import (
+    PlantEditCreateSerializer,
+    PlantListSerializer,
+    PlantSearchSerializer,
+    TrackedPlantSerializer,
+    months_out,
+    tracked_ids_for,
+)
 
 SEARCH_LIMIT = 10
 MIN_SIMILARITY = 0.3
@@ -35,6 +43,24 @@ LAT_LNG_PARAMS = [
     OpenApiParameter("lng", OpenApiTypes.NUMBER, description="User longitude"),
 ]
 
+TRACKED_PARAM = OpenApiParameter(
+    "tracked", OpenApiTypes.BOOL,
+    description="true returns only the caller's tracked plants; false excludes them. Requires authentication.",
+)
+
+
+def _apply_tracked_filter(plants, request):
+    tracked = params.boolean(request.query_params, "tracked")
+    if tracked is None:
+        return plants
+    if not request.user.is_authenticated:
+        if tracked:
+            raise NotAuthenticated()
+        return plants
+    if tracked:
+        return plants.filter(tracked_by__user=request.user)
+    return plants.exclude(tracked_by__user=request.user)
+
 
 class PlantSearchView(APIView):
     """Autocomplete (F3). Fuzzy: 'wattel' still finds 'Wattle'."""
@@ -43,7 +69,10 @@ class PlantSearchView(APIView):
 
     @extend_schema(
         operation_id="plants_search",
-        parameters=[OpenApiParameter("q", OpenApiTypes.STR, required=True, description="At least 2 characters")],
+        parameters=[
+            OpenApiParameter("q", OpenApiTypes.STR, required=True, description="At least 2 characters"),
+            TRACKED_PARAM,
+        ],
         responses=PlantSearchSerializer(many=True),
         tags=["plants"],
     )
@@ -56,8 +85,9 @@ class PlantSearchView(APIView):
         if request.user.is_authenticated:
             visible |= Q(status=PlantStatus.PENDING, created_by=request.user)   # your own new plants too
 
+        plants = _apply_tracked_filter(Plant.objects.filter(visible), request)
         plants = (
-            Plant.objects.filter(visible)
+            plants
             .annotate(
                 similarity=Greatest(
                     TrigramWordSimilarity(q, "common_name"),
@@ -68,7 +98,8 @@ class PlantSearchView(APIView):
             .filter(Q(common_name__icontains=q) | Q(scientific_name__icontains=q) | Q(similarity__gte=MIN_SIMILARITY))
             .order_by("approved_first", "-similarity", "common_name")[:SEARCH_LIMIT]
         )
-        return Response(PlantSearchSerializer(plants, many=True).data)
+        context = {"request": request, "tracked_ids": tracked_ids_for(request.user)}
+        return Response(PlantSearchSerializer(plants, many=True, context=context).data)
 
 
 class PlantListView(APIView):
@@ -78,7 +109,7 @@ class PlantListView(APIView):
 
     @extend_schema(
         operation_id="plants_list",
-        parameters=CURSOR_PARAMETERS,
+        parameters=[*CURSOR_PARAMETERS, TRACKED_PARAM],
         responses=inline_serializer("PlantListPage", {
             "next": serializers.CharField(allow_null=True),
             "previous": serializers.CharField(allow_null=True),
@@ -87,11 +118,80 @@ class PlantListView(APIView):
         tags=["plants"],
     )
     def get(self, request):
-        plants = Plant.objects.filter(status=PlantStatus.APPROVED).order_by("common_name", "id")
+        plants = _apply_tracked_filter(
+            Plant.objects.filter(status=PlantStatus.APPROVED), request
+        ).order_by("common_name", "id")
         paginator = CursorPagination()
         paginator.ordering = ("common_name", "id")
         page = paginator.paginate_queryset(plants, request, view=self)
-        return paginator.get_paginated_response(PlantListSerializer(page, many=True).data)
+        context = {"request": request, "tracked_ids": tracked_ids_for(request.user)}
+        return paginator.get_paginated_response(PlantListSerializer(page, many=True, context=context).data)
+
+
+class TrackedPlantListView(APIView):
+    """The caller's personal list of tracked plants, newest first."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="plants_tracked_list",
+        parameters=CURSOR_PARAMETERS,
+        responses=inline_serializer("TrackedPlantListPage", {
+            "next": serializers.CharField(allow_null=True),
+            "previous": serializers.CharField(allow_null=True),
+            "results": PlantListSerializer(many=True),
+        }),
+        tags=["plants"],
+    )
+    def get(self, request):
+        visible_plant = Q(plant__status=PlantStatus.APPROVED) | Q(
+            plant__status=PlantStatus.PENDING, plant__created_by=request.user
+        )
+        tracked = (
+            TrackedPlant.objects.filter(user=request.user)
+            .filter(visible_plant)
+            .select_related("plant")
+            .order_by("-created_at", "id")
+        )
+        paginator = CursorPagination()
+        paginator.ordering = ("-created_at", "id")
+        page = paginator.paginate_queryset(tracked, request, view=self)
+        plants = [entry.plant for entry in page]
+        context = {"request": request, "tracked_ids": {plant.id for plant in plants}}
+        return paginator.get_paginated_response(PlantListSerializer(plants, many=True, context=context).data)
+
+
+class TrackedPlantView(APIView):
+    """Add or remove one plant from the caller's tracked list."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="plants_track",
+        request=None,
+        responses={201: TrackedPlantSerializer, 200: TrackedPlantSerializer},
+        tags=["plants"],
+    )
+    def post(self, request, pk):
+        plant = get_object_or_404(Plant, pk=pk)
+        if not plant.visible_to(request.user):
+            raise Http404
+        try:
+            tracked, created = TrackedPlant.objects.get_or_create(user=request.user, plant=plant)
+        except IntegrityError:
+            # A concurrent request won the unique (user, plant) race; treat it as already tracked.
+            tracked = TrackedPlant.objects.get(user=request.user, plant=plant)
+            created = False
+        return Response(
+            TrackedPlantSerializer(tracked).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    @extend_schema(operation_id="plants_untrack", request=None, responses={204: None}, tags=["plants"])
+    def delete(self, request, pk):
+        plant = get_object_or_404(Plant, pk=pk)
+        TrackedPlant.objects.filter(user=request.user, plant=plant).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PlantDetailView(APIView):
@@ -116,6 +216,17 @@ class PlantDetailView(APIView):
         if hero is None or hero.status != SubmissionStatus.APPROVED:
             hero = approved.order_by("created_at").first()
 
+        submission_count = approved.count()
+        contributor_ids = set(approved.values_list("user_id", flat=True))
+        contributor_ids.update(
+            SubmissionPhoto.objects.filter(
+                submission__plant_id=plant.id,
+                submission__status=SubmissionStatus.APPROVED,
+                user_id__isnull=False,
+            ).values_list("user_id", flat=True)
+        )
+        contributor_count = len(contributor_ids)
+
         locations = [
             {"submission_id": s.id, "lat": s.lat, "lng": s.lng}
             for s in approved.only("id", "location").order_by("-created_at")[:LOCATIONS_LIMIT]
@@ -126,14 +237,26 @@ class PlantDetailView(APIView):
             .order_by("-created_at")
         )
 
+        is_tracked = (
+            request.user.is_authenticated
+            and TrackedPlant.objects.filter(user=request.user, plant=plant).exists()
+        )
+
         return Response({
             "id": plant.id,
             "common_name": plant.common_name,
             "scientific_name": plant.scientific_name,
             "description": plant.description,
+            "family": plant.family,
+            "growth_habit": plant.growth_habit,
+            "flowering_months": months_out(plant.flowering_months),
             "status": plant.status,
+            "is_tracked": is_tracked,
             "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
+            "hero_photo_credit": hero.photo_credit if hero else None,
             "prediction": public(predict_for_plant(plant, lat, lng)),
+            "submission_count": submission_count,
+            "contributor_count": contributor_count,
             "locations": locations,
             "submissions": paginate_nested(request, gallery, GallerySubmissionSerializer, {"request": request}),
         })

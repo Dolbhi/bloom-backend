@@ -7,12 +7,17 @@ class DeviceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Device
         fields = ["id", "token", "platform", "created_at", "updated_at"]
-        read_only_fields = ["id", "created_at", "updated_at"]
 
 
 class DeviceRegisterSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=255)
     platform = serializers.ChoiceField(choices=Device.Platform.choices)
+
+    def validate_token(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -21,14 +26,6 @@ class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
         fields = [
-            "id",
-            "kind",
-            "title",
-            "body",
-            "data",
-            "created_at",
-            "expires_at",
-            "read_at",
-            "dismissed_at",
-            "is_read",
+            "id", "kind", "title", "body", "data",
+            "created_at", "expires_at", "read_at", "dismissed_at", "is_read",
         ]
