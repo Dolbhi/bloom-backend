@@ -41,7 +41,7 @@ class PlantListSerializer(TrackedAwareSerializer):
     class Meta:
         model = Plant
         fields = ["id", "common_name", "scientific_name", "description", "family", "growth_habit",
-                  "flowering_months", "is_tracked"]
+                  "allergen_level", "flowering_months", "is_tracked"]
 
     @extend_schema_field(serializers.ListField(child=serializers.CharField()))
     def get_flowering_months(self, obj):

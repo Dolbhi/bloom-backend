@@ -18,6 +18,7 @@ from core.tests.factories import (
 )
 from moderation.models import ReputationEvent
 from plants.models import Plant
+from specimens.models import Specimen
 from submissions.models import Submission, SubmissionPhoto, SubmissionReport
 
 
@@ -174,6 +175,8 @@ class CreateSubmissionTests(TempMediaMixin, APITestCase):
 
 
 class PlantAggregationTests(TempMediaMixin, APITestCase):
+    """Typed plant names: a name next to an existing plant of that name joins it."""
+
     def setUp(self):
         self.user = make_user()
         self.client.force_authenticate(self.user)
@@ -193,28 +196,20 @@ class PlantAggregationTests(TempMediaMixin, APITestCase):
         self.assertEqual(res.status_code, 201, res.data)
         return res
 
-    def test_same_name_and_nearby_location_groups_photos_into_one_submission(self):
+    def test_same_name_nearby_joins_the_existing_plant_and_specimen(self):
         first = self.post("Golden Wattle")
-        second = self.post("golden wattle", lat=-37.88005, lng=145.06005)
+        second = self.post("golden wattle", lat=-37.88005, lng=145.06005)   # ~7 m away
 
         self.assertTrue(second.data["grouped"])
-        self.assertEqual(first.data["id"], second.data["id"])
+        self.assertNotEqual(first.data["id"], second.data["id"])   # every submission is its own row
         self.assertEqual(first.data["plant"]["id"], second.data["plant"]["id"])
-        self.assertEqual(Submission.objects.count(), 1)
-        self.assertEqual(
-            SubmissionPhoto.objects.filter(submission_id=first.data["id"]).count(), 2
-        )
+        self.assertEqual(first.data["specimen_id"], second.data["specimen_id"])
+        self.assertEqual(Submission.objects.count(), 2)
+        self.assertEqual(Plant.objects.count(), 1)
 
-    def test_outside_latitude_tolerance_creates_a_new_plant(self):
+    def test_same_name_beyond_the_radius_creates_a_new_plant(self):
         first = self.post("Golden Wattle")
-        second = self.post("Golden Wattle", lat=-37.8802)
-
-        self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
-        self.assertEqual(Plant.objects.count(), 2)
-
-    def test_outside_longitude_tolerance_creates_a_new_plant(self):
-        first = self.post("Golden Wattle")
-        second = self.post("Golden Wattle", lng=145.0602)
+        second = self.post("Golden Wattle", lat=-37.8803)   # ~33 m away
 
         self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
         self.assertEqual(Plant.objects.count(), 2)
@@ -224,9 +219,10 @@ class PlantAggregationTests(TempMediaMixin, APITestCase):
         second = self.post("Silver Wattle")
 
         self.assertNotEqual(first.data["plant"]["id"], second.data["plant"]["id"])
+        self.assertNotEqual(first.data["specimen_id"], second.data["specimen_id"])
         self.assertEqual(Plant.objects.count(), 2)
 
-    def test_uses_the_earliest_matching_sighting(self):
+    def test_uses_the_earliest_matching_specimen(self):
         first = self.post("Golden Wattle")
         later_plant = make_plant("Golden Wattle")
         make_submission(user=self.user, plant=later_plant, lat=-37.88, lng=145.06)
@@ -234,147 +230,138 @@ class PlantAggregationTests(TempMediaMixin, APITestCase):
         third = self.post("Golden Wattle")
 
         self.assertEqual(third.data["plant"]["id"], first.data["plant"]["id"])
-        self.assertNotEqual(third.data["plant"]["id"], str(later_plant.id))
         self.assertEqual(Plant.objects.count(), 2)
 
 
-class GroupingTests(TempMediaMixin, APITestCase):
+class SpecimenGroupingTests(TempMediaMixin, APITestCase):
+    """Every submission is logged as its own row and linked to a specimen (physical plant)."""
+
     def setUp(self):
         self.user = make_user()
         self.plant = make_plant("Golden Wattle", "Acacia pycnantha")
         self.client.force_authenticate(self.user)
+        self._photo = 0
 
-    def photo(self, name):
-        return self.put_photo(f"submissions/{self.user.id}/2026/12/{name}.jpg")
+    def photo(self, user=None):
+        self._photo += 1
+        user = user or self.user
+        return self.put_photo(f"submissions/{user.id}/2026/12/photo{self._photo}.jpg")
 
-    def body(self, key, **over):
+    def submit(self, expect=201, user=None, **over):
         data = {
             "plant_id": self.plant.id,
-            "photo_key": key,
+            "photo_key": self.photo(user),
             "lat": -37.8800,
             "lng": 145.0600,
             "bloom_start": "2026-08-01",
             "bloom_end": "2026-09-30",
         }
         data.update(over)
-        return {k: v for k, v in data.items() if v is not None}
+        res = self.client.post("/api/v1/submissions", {k: v for k, v in data.items() if v is not None})
+        self.assertEqual(res.status_code, expect, res.data)
+        return res
 
-    def test_matching_photo_is_added_to_earliest_submission(self):
-        first_key = self.photo("first")
-        second_key = self.photo("second")
+    def test_nearby_submission_is_a_new_row_on_the_same_specimen(self):
+        first = self.submit()
+        second = self.submit(lat=-37.88015, bloom_start="2027-08-10", bloom_end="2027-09-20")   # ~17 m away
 
-        first = self.client.post("/api/v1/submissions", self.body(first_key))
-        self.assertEqual(first.status_code, 201, first.data)
         self.assertFalse(first.data["grouped"])
         self.assertIsNone(first.data["message"])
-
-        second = self.client.post(
-            "/api/v1/submissions",
-            self.body(second_key, lat=-37.8801, lng=145.0601),
-        )
-        self.assertEqual(second.status_code, 201, second.data)
         self.assertTrue(second.data["grouped"])
-        self.assertEqual(second.data["id"], first.data["id"])
-        self.assertIn("existing sighting", second.data["message"])
-        self.assertEqual(Submission.objects.count(), 1)
-        self.assertEqual(SubmissionPhoto.objects.filter(submission_id=first.data["id"]).count(), 2)
+        self.assertIn("Golden Wattle", second.data["message"])
+        self.assertNotEqual(first.data["id"], second.data["id"])
+        self.assertEqual(first.data["specimen_id"], second.data["specimen_id"])
+        # Each row keeps its own location and bloom window (nothing is thrown away)
+        later = Submission.objects.get(pk=second.data["id"])
+        self.assertAlmostEqual(later.lat, -37.88015)
+        self.assertEqual((later.bloom_start, later.bloom_end), (date(2027, 8, 10), date(2027, 9, 20)))
+        self.assertEqual(len(second.data["photos"]), 1)
 
-        submission = Submission.objects.get(pk=first.data["id"])
-        self.assertEqual(submission.photo_key, first_key)   # the first photo stays primary
+    def test_beyond_the_radius_starts_a_new_specimen(self):
+        first = self.submit()
+        second = self.submit(lat=-37.8802)   # ~22 m away
+        self.assertFalse(second.data["grouped"])
+        self.assertNotEqual(first.data["specimen_id"], second.data["specimen_id"])
+
+    @override_settings(BLOOM={**settings.BLOOM, "SPECIMEN_RADIUS_M": 30})
+    def test_radius_comes_from_settings(self):
+        first = self.submit()
+        second = self.submit(lat=-37.8802)   # ~22 m: inside 30 m
+        self.assertEqual(first.data["specimen_id"], second.data["specimen_id"])
+
+    def test_picking_a_specimen_uses_its_coordinates_and_plant(self):
+        first = self.submit()
+        picked = self.submit(plant_id=None, lat=None, lng=None, specimen_id=first.data["specimen_id"])
+
+        self.assertTrue(picked.data["grouped"])
+        self.assertEqual(picked.data["specimen_id"], first.data["specimen_id"])
+        self.assertEqual(picked.data["plant"]["id"], str(self.plant.id))
+        sub = Submission.objects.get(pk=picked.data["id"])
+        self.assertTrue(sub.specimen_pinned)
+        self.assertAlmostEqual(sub.lat, -37.88)
+        self.assertAlmostEqual(sub.lng, 145.06)
+
+    def test_picking_a_specimen_keeps_own_gps_even_when_far(self):
+        first = self.submit()
+        picked = self.submit(specimen_id=first.data["specimen_id"], lat=-37.8810)   # ~110 m away
+        self.assertEqual(picked.data["specimen_id"], first.data["specimen_id"])
+        self.assertAlmostEqual(Submission.objects.get(pk=picked.data["id"]).lat, -37.881)
+
+    def test_specimen_validation(self):
+        first = self.submit()
+        other = make_plant("Jacaranda")
+        cases = [
+            ({"specimen_id": first.data["specimen_id"], "plant_id": other.id}, "specimen_id"),
+            ({"specimen_id": first.data["specimen_id"], "plant_id": None, "new_plant_name": "X tree"}, "specimen_id"),
+            ({"specimen_id": "00000000-0000-4000-8000-000000000000", "plant_id": None}, "specimen_id"),
+            ({"lat": None, "lng": None}, "lat"),
+            ({"lng": None}, "lat"),
+        ]
+        for over, field in cases:
+            res = self.submit(expect=400, **over)
+            self.assertIn(field, res.data, over)
+
+    def test_cannot_pick_a_specimen_of_someone_elses_pending_plant(self):
+        secret = make_plant("Secret", status="pending", created_by=make_user())
+        hidden = make_submission(plant=secret)
+        res = self.submit(expect=400, plant_id=None, specimen_id=hidden.specimen_id)
+        self.assertIn("specimen_id", res.data)
+
+    def test_observed_at_is_stored_and_defaults_to_now(self):
+        seen = timezone.now() - timedelta(days=2)
+        res = self.submit(observed_at=seen.isoformat())
+        self.assertEqual(Submission.objects.get(pk=res.data["id"]).observed_at, seen)
+        before = timezone.now()
+        res = self.submit()
+        self.assertGreaterEqual(Submission.objects.get(pk=res.data["id"]).observed_at, before)
+
+    def test_observed_at_cannot_be_in_the_future(self):
+        res = self.submit(expect=400, observed_at=(timezone.now() + timedelta(hours=1)).isoformat())
+        self.assertIn("observed_at", res.data)
+
+    def test_same_photo_cannot_be_submitted_twice(self):
+        key = self.photo()
+        self.submit(photo_key=key)
+        res = self.submit(expect=400, photo_key=key)
+        self.assertIn("photo_key", res.data)
+
+    def test_reputation_once_per_user_per_specimen(self):
+        self.submit()
+        self.submit(lat=-37.88005)    # same specimen, same user: no extra reputation
+        self.submit(lat=-37.8810)     # different specimen
         self.user.refresh_from_db()
-        self.assertEqual(self.user.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
+        self.assertEqual(self.user.reputation, 2 * settings.BLOOM["REP_SUBMISSION_APPROVED"])
 
-        detail = self.client.get(f"/api/v1/submissions/{submission.id}")
-        self.assertEqual(len(detail.data["photos"]), 2)
-        self.assertIn("size=normal", detail.data["photos"][1]["photo_url"])
-
-        self.client.force_authenticate(None)
-        photo = self.client.get(f"/api/v1/photos/{second_key}", {"size": "normal"})
-        self.assertEqual(photo.status_code, 302)
-
-    def test_tolerance_is_inclusive_but_beyond_it_creates_a_new_submission(self):
-        first = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
-        boundary = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("boundary"), lat=-37.8801, lng=145.0601),
-        )
-        self.assertTrue(boundary.data["grouped"])
-        self.assertEqual(boundary.data["id"], first.data["id"])
-
-        outside = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("outside"), lat=-37.8802, lng=145.0602),
-        )
-        self.assertFalse(outside.data["grouped"])
-        self.assertNotEqual(outside.data["id"], first.data["id"])
-        self.assertEqual(Submission.objects.count(), 2)
-
-    def test_different_plant_name_is_not_grouped(self):
-        first = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
-        other = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("other"), plant_id=None, new_plant_name="Silver Wattle"),
-        )
-        self.assertFalse(other.data["grouped"])
-        self.assertNotEqual(other.data["id"], first.data["id"])
-        self.assertEqual(Submission.objects.count(), 2)
-
-    def test_new_plant_name_groups_without_creating_a_duplicate_plant(self):
-        first = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("first"), plant_id=None, new_plant_name="Purple Wattle"),
-        )
-        second = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("second"), plant_id=None, new_plant_name="purple wattle"),
-        )
-        self.assertTrue(second.data["grouped"])
-        self.assertEqual(second.data["id"], first.data["id"])
-        self.assertEqual(Plant.objects.filter(common_name__iexact="Purple Wattle").count(), 1)
-        self.assertEqual(Submission.objects.count(), 1)
-
-    def test_same_common_name_but_different_scientific_name_is_not_grouped(self):
-        other_plant = make_plant("Rose", "Rosa rubiginosa")
-        self.client.post("/api/v1/submissions", self.body(self.photo("first")))
-        other = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("other"), plant_id=other_plant.id),
-        )
-        self.assertFalse(other.data["grouped"])
-        self.assertEqual(Submission.objects.count(), 2)
-
-    def test_earliest_matching_submission_wins(self):
-        earlier = make_submission(plant=self.plant, lat=-37.8800, lng=145.0600)
-        later = make_submission(plant=self.plant, lat=-37.88005, lng=145.06005)
-        Submission.objects.filter(pk=earlier.pk).update(created_at=timezone.now() - timedelta(days=1))
-
-        res = self.client.post(
-            "/api/v1/submissions",
-            self.body(self.photo("new"), lat=-37.88002, lng=145.06002),
-        )
-        self.assertTrue(res.data["grouped"])
-        self.assertEqual(str(res.data["id"]), str(earlier.id))
-        self.assertNotEqual(res.data["id"], later.id)
-
-    def test_grouping_across_users_keeps_the_original_contributor(self):
-        original = self.client.post("/api/v1/submissions", self.body(self.photo("first")))
-
+    def test_other_users_join_the_same_specimen_with_their_own_rows(self):
+        first = self.submit()
         other = make_user()
-        other_key = self.put_photo(f"submissions/{other.id}/2026/12/other.jpg")
         self.client.force_authenticate(other)
-        res = self.client.post("/api/v1/submissions", self.body(other_key))
-        self.assertTrue(res.data["grouped"])
-        self.assertEqual(res.data["id"], original.data["id"])
-
-        submission = Submission.objects.get(pk=original.data["id"])
-        self.assertEqual(submission.user, self.user)
-        self.assertTrue(
-            SubmissionPhoto.objects.filter(
-                submission=submission, photo_key=other_key, user=other
-            ).exists()
-        )
+        second = self.submit(user=other, lat=-37.88005)
+        self.assertEqual(first.data["specimen_id"], second.data["specimen_id"])
+        self.assertEqual(Submission.objects.get(pk=second.data["id"]).user, other)
+        self.assertEqual(Submission.objects.get(pk=first.data["id"]).user, self.user)
         other.refresh_from_db()
-        self.assertEqual(other.reputation, 0)
+        self.assertEqual(other.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
 
 
 class VisibilityTests(APITestCase):
@@ -462,6 +449,45 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         res = self.client.patch(self.url, {"bloom_end": str(date(2000, 1, 1))})
         self.assertEqual(res.status_code, 400)
         self.assertIn("bloom_end", res.data)
+
+    def test_moving_regroups_and_removes_the_empty_specimen(self):
+        old_specimen = self.sub.specimen_id
+        neighbour = make_submission(plant=self.sub.plant, lat=-37.90, lng=145.10)
+        self.client.force_authenticate(self.owner)
+        res = self.client.patch(self.url, {"lat": -37.90005, "lng": 145.10})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["specimen_id"], str(neighbour.specimen_id))
+        self.assertFalse(Specimen.objects.filter(pk=old_specimen).exists())
+
+    def test_resubmit_gives_no_reputation_if_already_rewarded(self):
+        ReputationEvent.objects.create(
+            user=self.owner, delta=10, reason=ReputationEvent.Reason.SUBMISSION_APPROVED, submission=self.sub
+        )
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.patch(self.url, {"description": "Again"}).status_code, 200)
+        self.assertEqual(
+            ReputationEvent.objects.filter(submission=self.sub, reason="submission_approved").count(), 1
+        )
+
+    def test_resubmit_gives_no_reputation_on_a_specimen_already_contributed_to(self):
+        make_submission(user=self.owner, plant=self.sub.plant, lat=self.sub.lat, lng=self.sub.lng)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.patch(self.url, {"description": "Same tree"}).status_code, 200)
+        self.assertFalse(ReputationEvent.objects.filter(submission=self.sub).exists())
+
+
+class PruneSpecimenTests(APITestCase):
+    def test_prunes_only_empty_unlocked_specimens(self):
+        from specimens.grouping import prune_if_empty
+
+        sub = make_submission()
+        empty = Specimen.objects.create(plant=sub.plant, location=sub.location)
+        locked = Specimen.objects.create(plant=sub.plant, location=sub.location, locked=True)
+        for specimen_id in (sub.specimen_id, empty.id, locked.id, None):
+            prune_if_empty(specimen_id)
+        self.assertTrue(Specimen.objects.filter(pk=sub.specimen_id).exists())
+        self.assertFalse(Specimen.objects.filter(pk=empty.id).exists())
+        self.assertTrue(Specimen.objects.filter(pk=locked.id).exists())
 
 
 class SubmissionReportTests(APITestCase):

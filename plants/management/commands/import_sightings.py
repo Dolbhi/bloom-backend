@@ -6,8 +6,9 @@ Step 3 of the data import: flowering sightings with photos from iNaturalist.
 
 For each plant with an iNaturalist taxon ID (set by import_plants), takes the newest flowering,
 research-grade sightings in the region whose location is not blurred and whose photo has an
-open licence. Each photo is copied into our photo storage and saved as an approved submission
-by the "iNaturalist" import account, with the photographer's credit and licence.
+open licence. Each photo is copied into our photo storage and saved as an external sighting
+(specimens.ExternalSighting, kept apart from users' submissions) with the photographer's
+credit and licence, and grouped into a specimen on the map.
 Safe to re-run: sightings already imported are skipped.
 
 iNaturalist gives one date per sighting; the bloom window is that date +/- --window-days.

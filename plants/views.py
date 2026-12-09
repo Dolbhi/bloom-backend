@@ -215,6 +215,12 @@ class PlantDetailView(APIView):
         hero = plant.hero_submission
         if hero is None or hero.status != SubmissionStatus.APPROVED:
             hero = approved.order_by("created_at").first()
+        hero_key, hero_credit = (hero.photo_key, None) if hero else (None, None)
+        if hero is None:
+            # No community photo yet: show the newest imported one, with its credit.
+            external = plant.external_sightings.exclude(photo_key="").order_by("-observed_at").first()
+            if external is not None:
+                hero_key, hero_credit = external.photo_key, external.photo_credit
 
         submission_count = approved.count()
         contributor_ids = set(approved.values_list("user_id", flat=True))
@@ -249,11 +255,12 @@ class PlantDetailView(APIView):
             "description": plant.description,
             "family": plant.family,
             "growth_habit": plant.growth_habit,
+            "allergen_level": plant.allergen_level,
             "flowering_months": months_out(plant.flowering_months),
             "status": plant.status,
             "is_tracked": is_tracked,
-            "hero_photo_url": photo_url(hero.photo_key, request, size="normal") if hero else None,
-            "hero_photo_credit": hero.photo_credit if hero else None,
+            "hero_photo_url": photo_url(hero_key, request, size="normal") if hero_key else None,
+            "hero_photo_credit": hero_credit,
             "prediction": public(predict_for_plant(plant, lat, lng)),
             "submission_count": submission_count,
             "contributor_count": contributor_count,

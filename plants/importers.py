@@ -8,23 +8,25 @@ Three steps, each a management command (run them in this order):
                      -> create or update Plant rows
 2. import_austraits  AusTraits CSV -> Plant.growth_habit and Plant.flowering_months
 3. import_sightings  iNaturalist: flowering, research-grade sightings with openly licensed photos
-                     -> photo copied into our storage -> approved Submission by the import account
+                     -> photo copied into our storage -> specimens.ExternalSighting, grouped into a
+                        specimen (physical plant) like users' submissions
 
 Every step is safe to re-run: rows are matched on their external IDs, so nothing is duplicated.
 Fields people can edit in the app (common name, description) are never overwritten.
 """
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 
-from core.choices import PlantStatus, SubmissionSource, SubmissionStatus
+from core.choices import ExternalSource, PlantStatus
 from core.images import ImageValidationError, validate_and_scrub
 from core.params import point
 from core.storage import get_storage
-from submissions.models import MAX_WINDOW_DAYS, Submission
+from specimens.models import ExternalSighting
+from submissions.models import MAX_WINDOW_DAYS
 
 from .models import Plant
 from .sources import ala, austraits, inaturalist
@@ -33,10 +35,6 @@ from .sources.http import SourceError
 COMMON_NAME_MAX = Plant._meta.get_field("common_name").max_length
 SCIENTIFIC_NAME_MAX = Plant._meta.get_field("scientific_name").max_length
 FAMILY_MAX = Plant._meta.get_field("family").max_length
-
-IMPORT_ACCOUNTS = {
-    SubmissionSource.INATURALIST: ("import-inaturalist@bloom.local", "iNaturalist"),
-}
 
 
 @dataclass
@@ -55,20 +53,6 @@ class Stats:
 
 def _noop(_msg):
     pass
-
-
-def get_import_account(source):
-    """The account imported sightings belong to. It can't log in or review."""
-    email, display_name = IMPORT_ACCOUNTS[source]
-    User = get_user_model()
-    user, created = User.objects.get_or_create(
-        email=email,
-        defaults={"display_name": display_name, "is_email_verified": True, "reviewer_disabled": True},
-    )
-    if created:
-        user.set_unusable_password()
-        user.save(update_fields=["password"])
-    return user
 
 
 def _capitalise(name):
@@ -186,30 +170,34 @@ def apply_austraits(path, dry_run=False, log=_noop):
 # --- 3. Sightings ------------------------------------------------------------
 
 def bloom_window(observed_on, window_days):
-    """A sighting is one date; a submission needs a window. Centre one on the sighting."""
+    """A sighting is one date; bloom maths needs a window. Centre one on the sighting."""
     half = max(0, min(window_days, MAX_WINDOW_DAYS // 2))
     return observed_on - timedelta(days=half), observed_on + timedelta(days=half)
 
 
-def photo_key_for(user, sighting):
-    return f"submissions/{user.id}/inaturalist/{sighting.observation_id}.jpg"
+def observed_at_for(observed_on):
+    """Sources give a date only: store it at midday local time so the date never shifts."""
+    return timezone.make_aware(datetime.combine(observed_on, time(12)))
+
+
+def photo_key_for(source, sighting):
+    return f"external/{source}/{sighting.observation_id}.jpg"
 
 
 def import_sightings(client, region, plants=None, per_plant=20, window_days=14,
                      licenses=inaturalist.DEFAULT_PHOTO_LICENSES, dry_run=False, log=_noop):
     """Up to `per_plant` iNaturalist sightings for each plant that has an inat_taxon_id."""
     stats = Stats()
-    source = SubmissionSource.INATURALIST
-    user = get_import_account(source) if not dry_run else None
+    source = ExternalSource.INATURALIST
     storage = get_storage()
     if plants is None:
         plants = Plant.objects.filter(status=PlantStatus.APPROVED)
     plants = plants.filter(inat_taxon_id__isnull=False).order_by("common_name")
 
-    existing = set(Submission.objects.filter(source=source).values_list("source_id", flat=True))
+    existing = set(ExternalSighting.objects.filter(source=source).values_list("source_id", flat=True))
 
     for plant in plants:
-        have = Submission.objects.filter(plant=plant, source=source).count()
+        have = ExternalSighting.objects.filter(plant=plant, source=source).count()
         need = per_plant - have
         if need <= 0:
             stats.unchanged += 1
@@ -234,7 +222,7 @@ def import_sightings(client, region, plants=None, per_plant=20, window_days=14,
                 continue
             try:
                 raw = client.get_bytes(s.photo_url, settings.PHOTO_MAX_BYTES)
-                key = photo_key_for(user, s)
+                key = photo_key_for(source, s)
                 photo = validate_and_scrub(raw, key)   # re-encodes, drops metadata
             except (SourceError, ImageValidationError) as exc:
                 stats.failed += 1
@@ -243,16 +231,13 @@ def import_sightings(client, region, plants=None, per_plant=20, window_days=14,
             start, end = bloom_window(s.observed_on, window_days)
             with transaction.atomic():
                 storage.write(key, photo, "image/jpeg")
-                Submission.objects.create(
-                    user=user,
+                ExternalSighting.objects.create(   # save() links it to a specimen
                     plant=plant,
                     location=point(s.lat, s.lng),
+                    observed_at=observed_at_for(s.observed_on),
                     bloom_start=start,
                     bloom_end=end,
-                    description=f"Seen flowering on {s.observed_on.day} {s.observed_on:%B %Y}. "
-                                "Imported from iNaturalist.",
                     photo_key=key,
-                    status=SubmissionStatus.APPROVED,
                     source=source,
                     source_id=str(s.observation_id),
                     source_url=s.url[:255],

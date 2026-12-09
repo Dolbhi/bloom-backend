@@ -58,5 +58,5 @@ class SeedDemoCommandTests(TestCase):
         with patch("core.management.commands.seed_demo.get_storage", return_value=storage):
             call_command("seed_demo", password="test-password", stdout=out)
 
-        self.assertEqual(len(storage.writes), 24)
+        self.assertEqual(len(storage.writes), 32)   # 8 plants x 3 sightings + 1 nearby second sighting each
         self.assertTrue(all(content_type == "image/png" for _, _, content_type in storage.writes))

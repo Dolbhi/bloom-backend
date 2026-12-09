@@ -3,17 +3,23 @@ import uuid
 from django.conf import settings
 from django.contrib.gis.db import models as gis
 from django.contrib.postgres.indexes import GistIndex
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q
+from django.utils import timezone
 
-from core.choices import PlantStatus, SubmissionSource, SubmissionStatus
+from core.choices import PlantStatus, SubmissionStatus
 from core.permissions import is_moderator
 
 MAX_WINDOW_DAYS = 366
 
 
 class Submission(models.Model):
-    """One sighting: photo + place + bloom window. Public unless taken down."""
+    """One user's sighting: photo + place + bloom window + when it was seen. Public unless taken down.
+
+    This table is the log of everything users send: every submission is its own row and is
+    never merged into another. Submissions of the same physical plant share a `specimen`.
+    Imported data lives in specimens.ExternalSighting instead.
+    """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="submissions")
@@ -21,28 +27,26 @@ class Submission(models.Model):
     # ⚠️ Longitude first: Point(lng, lat). geography=True -> distances in metres.
     # The GiST spatial index is declared explicitly in Meta.indexes below.
     location = gis.PointField(geography=True, srid=4326, spatial_index=False)
+    # The physical plant this sighting belongs to. Set on save by specimens.grouping.
+    specimen = models.ForeignKey(
+        "specimens.Specimen", null=True, blank=True, on_delete=models.SET_NULL, related_name="submissions"
+    )
+    # True when the user picked the specimen themselves: regroup_specimens keeps the link.
+    specimen_pinned = models.BooleanField(default=False)
+    # When the plant was seen (sent by the app; defaults to the time of submitting).
+    # "Latest" always means latest observed_at, not latest uploaded.
+    observed_at = models.DateTimeField(default=timezone.now)
     bloom_start = models.DateField()
     bloom_end = models.DateField()
     description = models.TextField(blank=True, default="")
     photo_key = models.CharField(max_length=255)
     status = models.CharField(max_length=20, choices=SubmissionStatus.choices, default=SubmissionStatus.APPROVED)
     revision = models.PositiveIntegerField(default=1)
-    # Imported sightings (e.g. from iNaturalist) keep their origin, ID and photo credit.
-    # The photo licence usually requires showing photo_attribution wherever the photo appears.
-    source = models.CharField(max_length=20, choices=SubmissionSource.choices, default=SubmissionSource.USER)
-    source_id = models.CharField(max_length=64, null=True, blank=True)
-    source_url = models.URLField(max_length=255, blank=True, default="")
-    photo_license = models.CharField(max_length=20, blank=True, default="")
-    photo_attribution = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(
-                fields=["source", "source_id"], condition=Q(source_id__isnull=False), name="submission_source_id_uq"
-            ),
-            models.CheckConstraint(condition=Q(source__in=SubmissionSource.values), name="submission_source_valid"),
             models.CheckConstraint(condition=Q(bloom_end__gte=F("bloom_start")), name="bloom_window_order"),
             models.CheckConstraint(condition=Q(status__in=SubmissionStatus.values), name="submission_status_valid"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="submission_revision_positive"),
@@ -53,10 +57,24 @@ class Submission(models.Model):
             models.Index(fields=["bloom_start", "bloom_end"], name="submission_bloom_window_idx"),
             models.Index(fields=["status"], name="submission_status_idx"),
             GistIndex(fields=["location"], name="submission_location_idx"),
+            models.Index(fields=["specimen", "-observed_at"], name="submission_specimen_idx"),
         ]
 
     def __str__(self):
         return f"#{self.pk} {self.plant} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        # Every submission belongs to a specimen. Callers that change the location or plant of
+        # an unpinned submission clear `specimen` first, so it is regrouped here.
+        if self.specimen_id is None and self.location is not None and self.plant_id is not None:
+            from specimens.grouping import specimen_for
+
+            # One transaction, so the plant's grouping lock is held until this row is saved.
+            with transaction.atomic():
+                self.specimen, _ = specimen_for(self.plant_id, self.location)
+                super().save(*args, **kwargs)
+            return
+        super().save(*args, **kwargs)
 
     @property
     def lat(self):
@@ -65,18 +83,6 @@ class Submission(models.Model):
     @property
     def lng(self):
         return self.location.x
-
-    @property
-    def photo_credit(self):
-        """Credit for an imported photo, or None for a user's own upload."""
-        if self.source == SubmissionSource.USER:
-            return None
-        return {
-            "attribution": self.photo_attribution,
-            "license": self.photo_license,
-            "source": self.source,
-            "source_url": self.source_url or None,
-        }
 
     def visible_to(self, user):
         """Approved sightings on public plants are public; other records are restricted."""

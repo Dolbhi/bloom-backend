@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.7.1
+**Contract version:** 0.9.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -43,13 +43,16 @@ user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
 hemisphere:         northern | southern
 growth_habit:       tree | shrub | herb | grass | climber | fern | palm
+bloom_status:       blooming_now | blooming_soon | not_blooming
+data_source:        community | external
+allergen_level:     none | low | moderate | high
 photo_source:       inaturalist
 photo_license:      cc0 | cc-by | cc-by-sa | cc-by-nd | cc-by-nc | cc-by-nc-sa | cc-by-nc-nd
 ```
 
-`grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4).
+`grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4). `data_source` says where a specimen's current bloom comes from (7.5).
 
-Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
+Generic content flags, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1. `allergen_level` is implemented and curated in Django admin; it drives hay-fever alerts.
 
 ---
 
@@ -274,7 +277,7 @@ Response `200`:
 }
 ```
 
-`submissions` is the current user's cursor-paginated submission list. Notification preferences are not stored or exposed.
+`submissions` is the current user's cursor-paginated submission list. Notification and alert preferences are not part of this payload; they are managed through `GET/PATCH/PUT /alerts/preferences/` (6.6).
 
 ### 3.10 `PATCH /users/me/` — Owner: BE
 Auth: bearer.
@@ -282,7 +285,7 @@ Auth: bearer.
 Request: `{ "display_name": "Jane D.", "email": "jane.d@example.com" }` (send only the fields being changed).
 Response `200`: updated user object (same shape as 3.9).
 
-Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Changing `notification_preferences` is currently unimplemented; do not send that field.
+Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Notification preferences are managed separately through `GET/PATCH/PUT /alerts/preferences/` (6.6); do not send that field here.
 
 ### 3.11 `POST /users/me/password/` — Owner: BE
 **Unimplemented.** No backend route is available.
@@ -350,15 +353,26 @@ Request:
   "photo_key": "user-id/photo.jpg",
   "lat": -37.8136,
   "lng": 144.9631,
+  "observed_at": "2026-08-14T03:20:00Z",
   "bloom_start": "2026-08-01",
   "bloom_end": "2026-09-30",
   "description": "Bright yellow ball-shaped flowers on a small tree."
 }
 ```
 
-For a new plant, send `new_plant_name` instead of `plant_id`. Exactly one is required. `photo_key`, `lat`, `lng`, and one `bloom_start`/`bloom_end` date range are required. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters; a `plant_id` can be used to add another sighting to an existing plant.
+Say which plant it is in one of three ways:
+- `plant_id`: a species picked from search.
+- `new_plant_name`: a typed name. If a specimen (7.5) of an approved plant with that common or scientific name is within `SPECIMEN_RADIUS_M`, the submission joins that plant and specimen instead of creating a new plant.
+- `specimen_id`: a plant the user tapped on the map. The plant comes from the specimen. `plant_id` may be sent too but must match; `new_plant_name` may not.
 
-One bloom window is supported per submission. A submission can hold more than one photo: when a new photo matches an existing approved sighting, it is appended to the earliest one instead of creating another submission. Names match when the common names are equal case-insensitively, or when the scientific names are equal case-insensitively and both are known; coordinates match when both `lat` and `lng` are within `PLANT_MATCH_DEGREES` (0.0001°). Grouping also applies across users; the submission keeps its original contributor. `client_request_id` idempotency is unimplemented.
+`lat` and `lng` are required, except with `specimen_id`, when they are optional and default to the specimen's coordinates. Send both or neither. `photo_key` and one `bloom_start`/`bloom_end` date range are required. `observed_at` is when the plant was seen; it is optional, defaults to the time of submitting, and may not be more than 10 minutes in the future. The description is optional, may be blank, and is limited to 2,000 characters. A date range may not end before it starts and is limited to 366 days. Plant names are 2–80 characters. A photo key can be submitted only once. `client_request_id` idempotency is unimplemented.
+
+**Every submission is its own record.** Submissions are never merged; each keeps its own location, `observed_at`, bloom window, description and photo. The backend links each one to a **specimen** (one physical plant on the map, 7.5):
+1. the specimen picked with `specimen_id` (the link is "pinned" and survives regrouping), otherwise
+2. the nearest specimen of the same plant whose anchor point is within `SPECIMEN_RADIUS_M` (20 m), otherwise
+3. a new specimen anchored at this submission's location.
+
+Grouping applies across users and across imported data.
 
 Response `201`:
 ```json
@@ -367,6 +381,8 @@ Response `201`:
   "status": "approved",
   "revision": 1,
   "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
+  "specimen_id": "...",
+  "observed_at": "2026-08-14T03:20:00Z",
   "photos": [
     {
       "id": "...",
@@ -381,7 +397,7 @@ Response `201`:
 }
 ```
 
-New submissions are created as `approved`, and their plant is published immediately. If the photo was grouped, `id` is the existing submission's ID, `grouped` is `true`, and `message` is a user-facing notification such as "Your photo was added to an existing sighting of Golden Wattle." No extra reputation is awarded for a grouped photo.
+New submissions are created as `approved`, and their plant is published immediately. `id` is always the new submission. `grouped` is `true` when it joined a specimen already on the map, and `message` is then a user-facing note such as "Your sighting was added to a Golden Wattle already on the map." (otherwise `null`). Reputation for a submission is awarded once per user per specimen: submitting the same plant again adds a record but no extra reputation.
 
 Errors: validation failures are HTTP `400`.
 
@@ -395,6 +411,7 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
   "status": "approved",
   "revision": 1,
   "plant": { "id": "...", "common_name": "Golden Wattle", "status": "approved" },
+  "specimen_id": "...",
   "photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
   "thumbnail_url": "https://.../photos/user-id/photo.jpg?size=thumbnail",
   "photos": [
@@ -405,21 +422,21 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
       "created_at": "2026-11-30T04:15:00Z"
     }
   ],
-  "contributor_count": 2,
+  "contributor_count": 1,
   "lat": -37.8136,
   "lng": 144.9631,
+  "observed_at": "2026-08-14T03:20:00Z",
   "bloom_start": "2026-08-01",
   "bloom_end": "2026-09-30",
   "description": "Bright yellow ball-shaped flowers on a small tree.",
   "contributor": { "id": "...", "display_name": "Jane" },
-  "photo_credit": null,
   "latest_review": null,
   "created_at": "2026-11-30T04:15:00Z",
   "updated_at": "2026-11-30T04:15:00Z"
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`specimen_id` is the physical plant this submission belongs to (7.5); use it to open the specimen screen. `observed_at` is when the plant was seen. `photos` lists the submission's photos, oldest first; since submissions are no longer merged this is normally one photo, and `contributor_count` is normally `1`. `photo_url` and `thumbnail_url` point at the first (primary) photo. Submissions are always users' own uploads, so they carry no `photo_credit`; imported photos are external sightings (5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -456,6 +473,7 @@ Response `200`:
   "description": "Plant description.",
   "family": "Fabaceae",
   "growth_habit": "tree",
+  "allergen_level": "low",
   "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
   "is_tracked": false,
@@ -491,11 +509,11 @@ Response `200`:
   }
 }
 ```
-`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
+`submission_count` is the number of approved user submissions for the plant (imported sightings are not counted). `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved submissions and is limited to the newest 500; use the map (7.2) for specimens. `submissions.results` contains gallery entries with `id`, `plant`, `specimen_id`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `observed_at`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
 
-`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `allergen_level` is an `allergen_level` enum value, curated in Django admin; it defaults to `none` for plants that have not been reviewed and drives hay-fever alerts (6.4). `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. `family`, `growth_habit`, `allergen_level` and `flowering_months` come from imported reference data (5.4) or Django admin as applicable, are not user-editable, and are separate from `prediction`, which is based on sightings and weather. The hero photo is a community photo when one exists; otherwise the newest imported photo, and then `hero_photo_credit` is its `photo_credit` (5.4). `hero_photo_credit` is `null` for community photos. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
 
-The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of the bloom windows of approved submissions and imported sightings. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -522,10 +540,11 @@ Response (cursor-paginated):
         }
       ],
       "contributor_count": 1,
+      "specimen_id": "...",
+      "observed_at": "2026-02-09T23:10:00Z",
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
-      "photo_credit": null,
       "created_at": "2026-02-10T00:00:00Z"
     }
   ]
@@ -537,9 +556,9 @@ Response (cursor-paginated):
 
 ### 5.4 Imported data and credits
 
-Plants and sightings are partly filled from external sources by backend management commands (no API route). Imported sightings look like any other approved submission; their `contributor` is the import account (`display_name` `"iNaturalist"`).
+Plants and sightings are partly filled from external sources by backend management commands (no API route). Imported sightings are **external sightings**, stored apart from users' submissions. They are the baseline for the map when we have no community data yet: they are grouped into specimens like submissions (7.5), feed bloom predictions (6.1), and provide the plant hero photo until a community photo exists. They never appear in submission lists or counts.
 
-An imported photo carries a `photo_credit`:
+An imported photo carries a `photo_credit` (on `external_sightings` entries and the photo of an `external` specimen in 7.5, and `hero_photo_credit` in 5.1):
 
 ```json
 {
@@ -550,7 +569,7 @@ An imported photo carries a `photo_credit`:
 }
 ```
 
-`source_url` may be `null`. **FE must show `attribution` wherever an imported photo is shown full size** (plant hero photo, submission detail), and should link to `source_url`; the licences require it. Thumbnails in lists may omit it.
+`source_url` may be `null`. **FE must show `attribution` wherever an imported photo is shown full size** (plant hero photo, specimen photo, external sightings list), and should link to `source_url`; the licences require it. Thumbnails in lists and map pins may omit it.
 
 The app's About/Credits screen must also credit the data sources:
 - iNaturalist (sightings and photos), https://www.inaturalist.org
@@ -563,7 +582,7 @@ The app's About/Credits screen must also credit the data sources:
 
 ### 6.1 Bloom prediction
 
-There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius and provide the weather location when present.
+There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction. The evidence is the bloom windows of approved submissions plus imported external sightings (5.4). Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius and provide the weather location when present.
 
 - **Thermal-time model.** When a plant has `gdd_base_temp_c` and `gdd_threshold`, the backend accumulates growing degree days since dormancy break using daily min/max temperatures from Open-Meteo. If the plant also has `chill_units_required`, the Utah chill-units model is used first to find when dormancy breaks. Forecast temperatures cover the near future; beyond that the model blends in historical climatology. The first day the GDD threshold is reached becomes `start`, and `end` is `start` plus the species bloom duration. `method` is `thermal_time` or `chill_gdd`.
 - **Historical fallback.** Plants without thermal parameters, or plants whose thermal prediction would fall beyond the climate horizon (or whose weather is unavailable), use the circular mean of approved sighting windows. `method` is `historical`; `fallback_reason` explains a fallback, and the summary uses the most recent year's first sighting when available.
@@ -601,15 +620,19 @@ Response `200`:
 
 ### 6.4 Pollen and hay fever warnings
 
-#### `GET /pollen/warnings/` — Owner: BE
-**Unimplemented.** No provider integration, caching, or warnings endpoint is available.
+There is no external pollen provider or `GET /pollen/warnings/` route. Hay-fever risk is derived from the same bloom prediction as the calendar (6.1) combined with the plant's curated `allergen_level` (5.1). The alert engine notifies a user when a nearby plant is `blooming_now` or `blooming_soon`:
+
+- **Bloom alert** (`bloom_alert`): any nearby approved plant whose prediction is blooming now or soon. Optional `bloom_alerts_enabled` preference turns these off.
+- **Hay-fever alert** (`hay_fever_alert`): only plants whose `allergen_level` is `moderate` or `high`. Optional `hay_fever_alerts_enabled` preference turns these off.
+
+"Nearby" means an approved sighting within the user's saved `radius_km`. Alerts are created by `python manage.py send_alerts` (optionally `--user <uuid>` or `--dry-run`); the command can be run from cron/a Render job. The same plant and kind are not alerted again within `BLOOM_ALERT_COOLDOWN_DAYS` (default 7). Each alert appears in `GET /notifications/`; push-token registration exists, but actual push delivery is still a separate step.
 
 ### 6.5 Caching
-There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
+There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint. The alert command reuses the cached bloom prediction.
 
 ### 6.6 Push devices and notifications
 
-Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
+Users receive short-lived notifications attached to their account; alert preferences and location are stored per user (6.6). Push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
 Auth: bearer. Registers or refreshes the caller's Expo push token.
@@ -670,6 +693,23 @@ Auth: bearer. Marks a notification dismissed. Idempotent. Returns the notificati
 
 Both action endpoints return `404` for another user's notification. Notifications expire after `NOTIFICATION_TTL_DAYS` (default 7). `python manage.py purge_notifications` deletes expired and dismissed rows, optionally with `--dry-run`.
 
+#### `GET/PATCH/PUT /alerts/preferences/` — Owner: BE
+Auth: bearer (a verified email is not required). Stores the caller's alert location and toggles.
+
+`GET` returns the current preferences, creating the defaults (`radius_km` 50, both alert kinds enabled) the first time. Response `200`:
+```json
+{
+  "lat": -37.8136,
+  "lng": 144.9631,
+  "radius_km": 50,
+  "bloom_alerts_enabled": true,
+  "hay_fever_alerts_enabled": true,
+  "updated_at": "2026-12-08T04:15:00Z"
+}
+```
+
+`PATCH` updates any subset; `PUT` replaces the supplied fields. `lat` and `lng` use the same names and ranges as the other read endpoints; send both, or send both as `null` to pause location-based alerts. `radius_km` must be between 1 and 500. Saving a location opts the user into the alert engine (6.4).
+
 ---
 
 ## 7. Spatial and Filtering (Categories 6 and 7)
@@ -692,6 +732,7 @@ Response `200`:
       "description": "Plant description.",
       "family": "Fabaceae",
       "growth_habit": "tree",
+      "allergen_level": "low",
       "flowering_months": ["07", "08", "09", "10", "11"],
       "is_tracked": false
     }
@@ -699,18 +740,20 @@ Response `200`:
 }
 ```
 
-`family`, `growth_habit` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
+`family`, `growth_habit`, `allergen_level` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
 
-Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented. Allergen level is not returned.
+Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented.
 
 ### 7.2 Map pins
 
 #### `GET /map/pins/?bbox=<west>,<south>,<east>,<north>&plant=<id>&blooming_now=<bool>&season=<season>&near=<lat>,<lng>&radius_km=<km>` — Owner: BE
 Auth: none.
 
+Send the area the map is showing, not the user's location. **One pin per specimen** (physical plant, 7.5). The app clusters nearby pins on the device (for example with Supercluster or the map library's built-in clustering); the backend does not cluster.
+
 - `bbox` is required as `minLng,minLat,maxLng,maxLat`; coordinates must be in range and min values must be less than max values. No maximum area is enforced.
-- Optional filters: `plant` (plant ID), `blooming_now`, `season`, and `near` with `radius_km`.
-- Clustering and zoom-dependent results are unimplemented.
+- Optional filters: `plant` (plant ID), `blooming_now`, `season`, and `near` with `radius_km`. Bloom filters use each specimen's current bloom.
+- Specimens appear when their plant is approved and they have at least one approved submission or imported sighting.
 
 Response `200`:
 ```json
@@ -722,17 +765,25 @@ Response `200`:
       "id": "...",
       "lat": -37.8136,
       "lng": 144.9631,
-      "plant": { "id": "...", "common_name": "Golden Wattle" },
+      "plant": { "id": "...", "common_name": "Golden Wattle", "growth_habit": "tree" },
+      "data_source": "community",
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "bloom_status": "blooming_now",
+      "last_observed_at": "2026-08-14T03:20:00Z",
+      "submission_count": 3,
+      "external_count": 1,
       "thumbnail_url": "https://..."
     }
   ]
 }
 ```
 
-- The actual response key is `results` (not `points`). At most 500 sightings are returned; `truncated` is true if more match. Coordinates are exact.
+- `id` is the **specimen ID**; open the specimen screen with `GET /specimens/{id}/` (7.5). `plant.id` is the species, for filtering, tracking and colouring pins.
+- `lat`/`lng` are the specimen's anchor point (exact). `growth_habit` may be `null`.
+- The current bloom (`bloom_start`, `bloom_end`, `bloom_status`, `last_observed_at`, `thumbnail_url`) comes from the specimen's latest approved submission by `observed_at`. Only when it has no approved submission does it come from its latest imported sighting; `data_source` is then `external`.
+- `submission_count` counts approved user submissions; `external_count` counts imported sightings.
+- At most 500 specimens are returned, most recently observed first; `truncated` is true if more match. A backend summary for very wide zoom levels is planned but not built: when `truncated` is true, ask the user to zoom in.
 
 ### 7.3 Filter presets (optional, Category 7)
 Filters are persisted on-device by FE (last used). No server endpoint is required for v1.
@@ -758,6 +809,57 @@ Response `201` / `200`:
 
 #### `DELETE /plants/{id}/track/` — Owner: BE
 Auth: bearer. Removes the plant from the caller's tracked list. Idempotent; returns `204` even when the plant was not tracked.
+
+### 7.5 Specimens
+
+A **specimen** is one physical plant at one spot, such as "the Golden Wattle at the park gate". It belongs to one plant (species) and has an anchor location. Submissions (4.3) and imported sightings (5.4) of that plant within `SPECIMEN_RADIUS_M` of the anchor belong to it. Anchors do not move. Moderators can lock a specimen after fixing its members by hand; the radius is a backend setting, and changing it regroups existing data.
+
+#### `GET /specimens/{id}/?cursor=&limit=` — Owner: BE
+Auth: optional. Returns `404` when the specimen is missing, its plant is not visible to the caller, or it has no approved submission or imported sighting.
+
+Response `200`:
+```json
+{
+  "id": "...",
+  "lat": -37.8136,
+  "lng": 144.9631,
+  "plant": {
+    "id": "...",
+    "common_name": "Golden Wattle",
+    "scientific_name": "Acacia pycnantha",
+    "growth_habit": "tree",
+    "status": "approved"
+  },
+  "data_source": "community",
+  "bloom_start": "2026-08-01",
+  "bloom_end": "2026-09-30",
+  "bloom_status": "blooming_now",
+  "last_observed_at": "2026-08-14T03:20:00Z",
+  "submission_count": 3,
+  "external_count": 1,
+  "photo_url": "https://...",
+  "thumbnail_url": "https://...",
+  "photo_credit": null,
+  "submissions": { "next": null, "previous": null, "results": [] },
+  "external_sightings": [
+    {
+      "id": "...",
+      "lat": -37.81362,
+      "lng": 144.96305,
+      "observed_at": "2025-09-14T02:00:00Z",
+      "bloom_start": "2025-08-31",
+      "bloom_end": "2025-09-28",
+      "photo_url": "https://...",
+      "thumbnail_url": "https://...",
+      "photo_credit": { "attribution": "(c) Jane Doe, some rights reserved (CC BY)", "license": "cc-by", "source": "inaturalist", "source_url": "https://www.inaturalist.org/observations/123456" }
+    }
+  ]
+}
+```
+
+- The summary fields match the map pin (7.2). `photo_url`/`thumbnail_url` are the photo of the observation the current bloom comes from; `photo_credit` is its credit when `data_source` is `external`, otherwise `null`.
+- `submissions` is the specimen's bloom history: approved submissions as gallery entries (5.2), newest `observed_at` first, cursor-paginated with `cursor` and `limit`.
+- `external_sightings` lists up to 20 imported sightings, newest first. Imported sightings have one observation date; their bloom window is centred on it.
 
 ---
 
@@ -832,7 +934,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery is still a separate step. Bloom and hay-fever alerts are generated by `python manage.py send_alerts` from each user's saved alert location and preferences (6.4, 6.6).
 
 ### 8.9 Moderation audit log
 
@@ -895,10 +997,11 @@ BOTANICAL_NAME_MAX:         120
 DESCRIPTION_MIN:            0
 DESCRIPTION_MAX:            2000
 MEDIA_PER_SUBMISSION_MIN:   1
-MEDIA_PER_SUBMISSION_MAX:   no fixed limit (matching photos are grouped)
+MEDIA_PER_SUBMISSION_MAX:   1
 BLOOM_WINDOWS_MIN:          1
 BLOOM_WINDOWS_MAX:          1
-PLANT_MATCH_DEGREES:        0.0001
+SPECIMEN_RADIUS_M:          20 (metres)
+OBSERVED_AT_FUTURE_LEEWAY:  10 minutes
 MAX_UPLOAD_BYTES:           10485760
 REQUIRED_APPROVALS:         not applicable (submissions publish immediately)
 REPORT_HIDE_THRESHOLD:      3 (open report count)
@@ -906,12 +1009,16 @@ TRUST_THRESHOLD:            not applicable (no automatic trusted-role promotion)
 ACCESS_TOKEN_TTL:           15m
 REFRESH_TOKEN_TTL:          30d
 PUBLIC_LOCATION_PRECISION:  exact coordinates
-MAP_CLUSTER_ZOOM:           unimplemented
-MAP_MAX_POINTS:             500 sightings
+MAP_CLUSTER_ZOOM:           client-side (the app clusters pins)
+MAP_MAX_POINTS:             500 specimens
+SPECIMEN_EXTERNAL_LIMIT:    20
 PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
 NOTIFICATION_TTL_DAYS:      7
 NOTIFICATION_TITLE_MAX:     120
+ALERT_RADIUS_KM_DEFAULT:    50
+ALERT_RADIUS_KM_MAX:        500
+BLOOM_ALERT_COOLDOWN_DAYS:  7
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -920,8 +1027,7 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 
 ## 11. Open Questions
 
-1. **Pollen data source:** before implementing 6.4, name the provider and confirm its licence allows display and caching.
-2. **Plant `allergen_level`:** before implementing this field, decide who curates it and which reference list to use.
+None currently. Hay-fever alerts use the plant's curated `allergen_level` rather than an external pollen provider; a provider can be added later without changing the notification shapes.
 
 ---
 
@@ -943,3 +1049,5 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
 | 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
 | 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |
+| 0.8.0 | 2026-12-08 | **Breaking.** Specimens (physical plants): every submission is its own record, linked to a specimen within `SPECIMEN_RADIUS_M` (20 m) instead of being merged into an earlier submission (4.3). New optional `specimen_id` and `observed_at` on create; `lat`/`lng` optional with `specimen_id`; `specimen_id` and `observed_at` on submission responses. Map pins are now one per specimen with a new shape (7.2); new `GET /specimens/{id}/` (7.5). Imported sightings move out of submissions into external sightings (5.4): `photo_credit` is removed from submission and gallery shapes, submission counts exclude imports, the plant hero falls back to an imported photo. `PLANT_MATCH_DEGREES` replaced by `SPECIMEN_RADIUS_M`. |
+| 0.9.0 | 2026-12-08 | Add location/preference-based bloom and hay-fever alerts: `GET/PATCH/PUT /alerts/preferences/`, `plant.allergen_level`, and `python manage.py send_alerts` (6.4, 6.6, 8.8). |

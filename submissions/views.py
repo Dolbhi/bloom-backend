@@ -2,8 +2,6 @@ import os
 import tempfile
 
 from django.conf import settings
-from django.contrib.gis.geos import Polygon
-from django.contrib.gis.measure import D
 from django.core import signing
 from django.db import transaction
 from django.db.models import Q
@@ -15,17 +13,17 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from core import bloom, params
 from core.choices import PlantStatus, SubmissionStatus
 from core.exceptions import UnprocessableEntity
 from core.images import VARIANT_ORIGINAL, VARIANT_SIZES, resize_photo, variant_key
 from core.permissions import IsVerified
-from core.storage import LocalStorage, get_storage, key_belongs_to, new_photo_key, photo_url
+from core.storage import LocalStorage, get_storage, key_belongs_to, new_photo_key
+from specimens.models import ExternalSighting
 
 from .models import Submission, SubmissionReport
 from .serializers import (
@@ -126,8 +124,13 @@ class PhotoView(APIView):
         submissions = list(
             Submission.objects.filter(Q(photo_key=key) | Q(photos__photo_key=key)).distinct()
         )
+        externals = [] if submissions else list(ExternalSighting.objects.filter(photo_key=key).select_related("plant"))
         if submissions:
             if not any(s.visible_to(request.user) for s in submissions):
+                raise Http404
+        elif externals:
+            # Imported photos are public with their plant.
+            if not any(e.plant.visible_to(request.user) for e in externals):
                 raise Http404
         elif not (request.user.is_authenticated and key_belongs_to(key, request.user.id)):
             # Uploaded but not submitted yet: only the user it was issued to can preview it
@@ -242,74 +245,3 @@ class SubmissionDetailView(APIView):
 
         submission = with_latest_review(Submission.objects.select_related("plant", "user")).get(pk=pk)
         return Response(SubmissionDetailSerializer(submission, context={"request": request}).data)
-
-
-# --- Map (F2) ---------------------------------------------------------------
-
-class MapPinsView(APIView):
-    permission_classes = [AllowAny]
-
-    @extend_schema(
-        parameters=[
-            OpenApiParameter("bbox", OpenApiTypes.STR, required=True, description="minLng,minLat,maxLng,maxLat"),
-            OpenApiParameter("plant", OpenApiTypes.UUID),
-            OpenApiParameter("blooming_now", OpenApiTypes.BOOL),
-            OpenApiParameter("season", OpenApiTypes.STR, enum=list(bloom.SEASONS)),
-            OpenApiParameter("near", OpenApiTypes.STR, description="lat,lng (use with radius_km)"),
-            OpenApiParameter("radius_km", OpenApiTypes.NUMBER),
-        ],
-        responses=OpenApiTypes.OBJECT,
-        tags=["map"],
-    )
-    def get(self, request):
-        qp = request.query_params
-        min_lng, min_lat, max_lng, max_lat = params.bbox(qp)
-        box = Polygon.from_bbox((min_lng, min_lat, max_lng, max_lat))
-        box.srid = 4326
-
-        qs = Submission.objects.filter(
-            status=SubmissionStatus.APPROVED,
-            plant__status=PlantStatus.APPROVED,
-            location__intersects=box,
-        )
-        plant_id = params.uuid_value(qp, "plant")
-        if plant_id:
-            qs = qs.filter(plant_id=plant_id)
-
-        today = timezone.localdate()
-        blooming_now = params.boolean(qp, "blooming_now")
-        season = params.choice(qp, "season", bloom.SEASONS)
-        if blooming_now is not None or season:
-            qs = bloom.annotate_window(qs)
-            if blooming_now is True:
-                qs = qs.filter(bloom.md_in_window_q(bloom.md(today)))
-            elif blooming_now is False:
-                qs = qs.exclude(bloom.md_in_window_q(bloom.md(today)))
-            if season:
-                centre_lat = (min_lat + max_lat) / 2
-                qs = qs.filter(bloom.window_overlaps_md_range_q(*bloom.season_md_range(season, centre_lat)))
-
-        near = params.near(qp)
-        if near:
-            qs = qs.filter(location__dwithin=(near[0], D(km=near[1])))
-
-        limit = settings.BLOOM["MAP_PIN_LIMIT"]
-        rows = list(qs.select_related("plant").order_by("-created_at")[: limit + 1])
-        truncated = len(rows) > limit
-        rows = rows[:limit]
-        soon = settings.BLOOM["BLOOMING_SOON_DAYS"]
-
-        results = [
-            {
-                "id": s.id,
-                "lat": s.lat,
-                "lng": s.lng,
-                "plant": {"id": s.plant_id, "common_name": s.plant.common_name},
-                "bloom_start": s.bloom_start,
-                "bloom_end": s.bloom_end,
-                "bloom_status": bloom.dates_status(s.bloom_start, s.bloom_end, today, soon)[0],
-                "thumbnail_url": photo_url(s.photo_key, request, size="thumbnail"),
-            }
-            for s in rows
-        ]
-        return Response({"count": len(results), "truncated": truncated, "results": results})

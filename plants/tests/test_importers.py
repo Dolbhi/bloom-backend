@@ -8,16 +8,24 @@ from unittest import mock
 
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from core.choices import SubmissionSource
+from core.choices import ExternalSource
 from core.storage import get_storage
-from core.tests.factories import TempMediaMixin, make_image_bytes, make_plant, make_submission
+from core.tests.factories import (
+    TempMediaMixin,
+    make_external_sighting,
+    make_image_bytes,
+    make_plant,
+    make_submission,
+)
 from plants import importers
 from plants.models import Plant
 from plants.sources import ala, austraits, inaturalist
 from plants.sources.http import Client, SourceError
 from plants.sources.regions import get_region
+from specimens.models import ExternalSighting
 from submissions.models import Submission
 
 MELB = get_region("melbourne")
@@ -319,36 +327,38 @@ class ImportSightingsTests(TempMediaMixin, TestCase):
         self.no_taxon = make_plant("Unlinked", "Banksia marginata")
         self.client = FakeClient(observations={101: [observation(1), observation(2, license="cc0"), observation(3)]})
 
-    def test_creates_approved_submissions_with_photo_and_credit(self):
+    def test_creates_external_sightings_with_photo_credit_and_specimen(self):
         stats = importers.import_sightings(self.client, MELB, per_plant=10, window_days=14)
 
         self.assertEqual(stats.created, 3)
-        sub = Submission.objects.get(source_id="1")
-        self.assertEqual(sub.plant, self.wattle)
-        self.assertEqual(sub.status, "approved")
-        self.assertEqual(sub.source, SubmissionSource.INATURALIST)
-        self.assertEqual((sub.bloom_start, sub.bloom_end), (date(2025, 8, 31), date(2025, 9, 28)))
-        self.assertAlmostEqual(sub.lat, -37.8)
-        self.assertAlmostEqual(sub.lng, 145.0)
-        self.assertEqual(sub.photo_credit, {
+        sighting = ExternalSighting.objects.get(source_id="1")
+        self.assertEqual(sighting.plant, self.wattle)
+        self.assertEqual(sighting.source, ExternalSource.INATURALIST)
+        self.assertEqual((sighting.bloom_start, sighting.bloom_end), (date(2025, 8, 31), date(2025, 9, 28)))
+        self.assertEqual(timezone.localtime(sighting.observed_at).date(), date(2025, 9, 14))
+        self.assertAlmostEqual(sighting.lat, -37.8)
+        self.assertAlmostEqual(sighting.lng, 145.0)
+        self.assertEqual(sighting.photo_credit, {
             "attribution": "(c) Observer 1, some rights reserved (CC BY)",
             "license": "cc-by",
             "source": "inaturalist",
             "source_url": "https://www.inaturalist.org/observations/1",
         })
-        self.assertTrue(get_storage().exists(sub.photo_key))
-        self.assertEqual(sub.user.display_name, "iNaturalist")
-        self.assertFalse(sub.user.has_usable_password())
-        self.assertFalse(sub.user.can_moderate)
-        self.assertFalse(Submission.objects.filter(plant=self.no_taxon).exists())
+        self.assertTrue(get_storage().exists(sighting.photo_key))
+        self.assertTrue(sighting.photo_key.startswith("external/inaturalist/"))
+        self.assertIsNotNone(sighting.specimen_id)
+        self.assertEqual(sighting.specimen.plant, self.wattle)
+        # Imported data stays out of the user submission log
+        self.assertFalse(Submission.objects.exists())
+        self.assertFalse(ExternalSighting.objects.filter(plant=self.no_taxon).exists())
 
     def test_rerun_and_per_plant_cap(self):
         importers.import_sightings(self.client, MELB, per_plant=2)
-        self.assertEqual(Submission.objects.count(), 2)
+        self.assertEqual(ExternalSighting.objects.count(), 2)
         stats = importers.import_sightings(self.client, MELB, per_plant=2)
         self.assertEqual((stats.created, stats.unchanged), (0, 1))
         importers.import_sightings(self.client, MELB, per_plant=5)
-        self.assertEqual(sorted(Submission.objects.values_list("source_id", flat=True)), ["1", "2", "3"])
+        self.assertEqual(sorted(ExternalSighting.objects.values_list("source_id", flat=True)), ["1", "2", "3"])
 
     def test_photo_failure_skips_only_that_sighting(self):
         client = FakeClient(observations=self.client.observations, bad_photos=[20])   # photo id of obs 2
@@ -358,7 +368,7 @@ class ImportSightingsTests(TempMediaMixin, TestCase):
     def test_dry_run_saves_nothing(self):
         stats = importers.import_sightings(self.client, MELB, dry_run=True)
         self.assertEqual(stats.created, 3)
-        self.assertFalse(Submission.objects.exists())
+        self.assertFalse(ExternalSighting.objects.exists())
 
     def test_bloom_window_is_clamped(self):
         start, end = importers.bloom_window(date(2025, 9, 14), 1000)
@@ -385,26 +395,38 @@ class ImportSightingsTests(TempMediaMixin, TestCase):
 # --- API ------------------------------------------------------------------------
 
 class ImportedDataApiTests(APITestCase):
-    def test_plant_detail_and_list_show_traits_and_credit(self):
+    def test_plant_detail_and_list_show_traits_and_imported_hero_credit(self):
         plant = make_plant("Golden Wattle", "Acacia pycnantha", family="Fabaceae", growth_habit="tree",
                            flowering_months=[10, 7, 8])
-        make_submission(plant=plant, source=SubmissionSource.INATURALIST, source_id="77",
-                        source_url="https://www.inaturalist.org/observations/77", photo_license="cc-by",
-                        photo_attribution="(c) Someone")
+        make_external_sighting(plant=plant, photo_attribution="(c) Someone")
 
         detail = self.client.get(f"/api/v1/plants/{plant.id}").data
         self.assertEqual(detail["family"], "Fabaceae")
         self.assertEqual(detail["growth_habit"], "tree")
         self.assertEqual(detail["flowering_months"], ["07", "08", "10"])
+        # No community photo yet: the hero falls back to the imported photo, with its credit
+        self.assertIn("external/inaturalist/", detail["hero_photo_url"])
         self.assertEqual(detail["hero_photo_credit"]["attribution"], "(c) Someone")
-        self.assertEqual(detail["submissions"]["results"][0]["photo_credit"]["license"], "cc-by")
+        # Imported sightings are not user submissions
+        self.assertEqual(detail["submission_count"], 0)
+        self.assertEqual(detail["submissions"]["results"], [])
+        # ...but they still feed the prediction
+        self.assertEqual(detail["prediction"]["based_on"], 1)
 
         listed = self.client.get("/api/v1/plants").data["results"][0]
         self.assertEqual(listed["flowering_months"], ["07", "08", "10"])
 
-    def test_user_photo_has_no_credit(self):
+    def test_community_photo_wins_over_imported_hero(self):
+        plant = make_plant()
+        make_external_sighting(plant=plant)
+        make_submission(plant=plant, photo_key="submissions/0/own.jpg")
+        detail = self.client.get(f"/api/v1/plants/{plant.id}").data
+        self.assertIn("submissions/0/own.jpg", detail["hero_photo_url"])
+        self.assertIsNone(detail["hero_photo_credit"])
+
+    def test_submission_shapes_have_no_photo_credit(self):
         sub = make_submission()
         res = self.client.get(f"/api/v1/submissions/{sub.id}")
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertIsNone(res.data["photo_credit"])
+        self.assertNotIn("photo_credit", res.data)
         self.assertIsNone(self.client.get(f"/api/v1/plants/{sub.plant_id}").data["hero_photo_credit"])

@@ -9,7 +9,8 @@ There are two models:
   the forecast horizon they are blended with historical climatology.
 * Historical sighting windows for everything else (and as a fallback when the thermal
   model cannot run, e.g. missing weather or a prediction too far beyond the climate
-  horizon). This is the circular mean of approved sighting starts/ends.
+  horizon). This is the circular mean of the bloom windows of approved submissions and
+  imported external sightings.
 
 Predictions are computed lazily and cached when a plant's detail is requested. The cache
 key includes the plant's parameter timestamp and a fingerprint of its approved sightings,
@@ -27,6 +28,7 @@ from django.utils import timezone
 from core import bloom
 from core.choices import PlantStatus, SubmissionStatus
 from core.params import point
+from specimens.models import ExternalSighting
 from submissions.models import Submission
 
 from . import thermal, weather
@@ -126,23 +128,39 @@ def public(prediction):
     return {k: v for k, v in prediction.items() if not k.startswith("_")}
 
 
+def _near(qs, lat, lng):
+    if lat is None:
+        return qs
+    return qs.filter(location__dwithin=(point(lat, lng), D(km=settings.BLOOM["PREDICTION_RADIUS_KM"])))
+
+
 def _approved(lat=None, lng=None):
-    qs = Submission.objects.filter(status=SubmissionStatus.APPROVED)
-    if lat is not None:
-        qs = qs.filter(location__dwithin=(point(lat, lng), D(km=settings.BLOOM["PREDICTION_RADIUS_KM"])))
-    return qs
+    return _near(Submission.objects.filter(status=SubmissionStatus.APPROVED), lat, lng)
+
+
+def _external(lat=None, lng=None):
+    return _near(ExternalSighting.objects.all(), lat, lng)
+
+
+def _windows(plant_id, lat=None, lng=None):
+    """Bloom windows of approved submissions plus imported sightings (the baseline data)."""
+    fields = ("bloom_start", "bloom_end")
+    return [
+        *_approved(lat, lng).filter(plant_id=plant_id).values_list(*fields),
+        *_external(lat, lng).filter(plant_id=plant_id).values_list(*fields),
+    ]
 
 
 def _location_for(plant, lat, lng):
-    """Use the caller's location when supplied, otherwise the newest approved sighting."""
+    """Use the caller's location when supplied, otherwise the newest observation of the plant."""
     if lat is not None and lng is not None:
         return lat, lng
     location = (
         plant.submissions.filter(status=SubmissionStatus.APPROVED)
-        .order_by("-created_at")
+        .order_by("-observed_at")
         .values_list("location", flat=True)
         .first()
-    )
+    ) or plant.external_sightings.order_by("-observed_at").values_list("location", flat=True).first()
     if location is None:
         return None
     return location.y, location.x
@@ -257,14 +275,16 @@ def _thermal_prediction(plant, windows, lat, lng, today):
 
 
 def _prediction_cache_key(plant, lat, lng, today):
-    stats = plant.submissions.filter(status=SubmissionStatus.APPROVED).aggregate(
-        count=Count("id"), latest=Max("updated_at")
-    )
+    def fingerprint(qs):
+        stats = qs.aggregate(count=Count("id"), latest=Max("updated_at"))
+        return f"{stats['count']}:{stats['latest'].isoformat() if stats['latest'] else '-'}"
+
     location = "-" if lat is None else f"{lat:.3f},{lng:.3f}"
     updated = plant.updated_at.isoformat() if plant.updated_at else "-"
-    latest = stats["latest"].isoformat() if stats["latest"] else "-"
+    submissions = fingerprint(plant.submissions.filter(status=SubmissionStatus.APPROVED))
+    externals = fingerprint(plant.external_sightings.all())
     return (
-        f"bloom:prediction:{plant.pk}:{updated}:{stats['count']}:{latest}:"
+        f"bloom:prediction:{plant.pk}:{updated}:{submissions}:{externals}:"
         f"{location}:{today.isoformat()}"
     )
 
@@ -280,7 +300,7 @@ def predict_for_plant(plant, lat=None, lng=None, today=None):
     if cached is not None:
         return cached.get("prediction")
 
-    windows = list(_approved(lat, lng).filter(plant_id=plant.id).values_list("bloom_start", "bloom_end"))
+    windows = _windows(plant.id, lat, lng)
     km = settings.BLOOM["PREDICTION_RADIUS_KM"] if lat is not None else None
 
     prediction, fallback_reason = _thermal_prediction(plant, windows, lat, lng, today)
@@ -292,14 +312,14 @@ def predict_for_plant(plant, lat=None, lng=None, today=None):
 
 
 def predict_nearby(lat, lng, today=None):
-    """Prediction for every approved plant with approved sightings near (lat, lng).
+    """Prediction for every approved plant with approved or imported sightings near (lat, lng).
     Returns list of (plant_id, common_name, prediction)."""
     today = today or timezone.localdate()
-    rows = (
-        _approved(lat, lng)
-        .filter(plant__status=PlantStatus.APPROVED)
-        .values_list("plant_id", "plant__common_name", "bloom_start", "bloom_end")
-    )
+    fields = ("plant_id", "plant__common_name", "bloom_start", "bloom_end")
+    rows = [
+        *_approved(lat, lng).filter(plant__status=PlantStatus.APPROVED).values_list(*fields),
+        *_external(lat, lng).filter(plant__status=PlantStatus.APPROVED).values_list(*fields),
+    ]
     grouped = defaultdict(list)
     names = {}
     for plant_id, name, start, end in rows:
