@@ -1,6 +1,6 @@
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -32,6 +32,7 @@ class ReviewerStatusSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     """The logged-in user's own account (includes email)."""
 
+    email = serializers.EmailField(required=False)
     can_moderate = serializers.BooleanField(read_only=True)
     reviewer_eligibility = serializers.SerializerMethodField()
 
@@ -42,9 +43,32 @@ class UserSerializer(serializers.ModelSerializer):
             "can_moderate", "reviewer_disabled", "reviewer_eligibility",
         ]
         read_only_fields = [
-            "id", "email", "reputation", "role", "is_email_verified",
+            "id", "reputation", "role", "is_email_verified",
             "can_moderate", "reviewer_disabled", "reviewer_eligibility",
         ]
+
+    def validate_email(self, value):
+        value = User.objects.normalize_email(value)
+        existing = User.objects.filter(email__iexact=value)
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise Conflict("An account with this email already exists.")
+        return value
+
+    def update(self, instance, validated_data):
+        email = validated_data.get("email")
+        email_changed = email is not None and email.casefold() != instance.email.casefold()
+        if email_changed:
+            validated_data["is_email_verified"] = False
+
+        try:
+            with transaction.atomic():
+                return super().update(instance, validated_data)
+        except IntegrityError as exc:
+            if email_changed and User.objects.filter(email__iexact=email).exclude(pk=instance.pk).exists():
+                raise Conflict("An account with this email already exists.") from exc
+            raise
 
     @extend_schema_field(ReviewerEligibilitySerializer)
     def get_reviewer_eligibility(self, obj):

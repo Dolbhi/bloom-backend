@@ -1,5 +1,9 @@
+from datetime import timedelta
+
+from django.core import mail
 from django.core.cache import cache
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from core.tests.factories import make_plant, make_submission, make_user
 
@@ -137,9 +141,30 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(
             self.client.post("/api/v1/auth/refresh", {"refresh": theirs["refresh"]}).status_code, 200)
 
+    def test_logout_rejects_malformed_and_expired_refresh(self):
+        tokens = self.signup().data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": "not-a-token"}).status_code, 400)
+
+        expired = RefreshToken(tokens["refresh"])
+        expired.set_exp(lifetime=timedelta(seconds=-1))
+        self.assertEqual(
+            self.client.post("/api/v1/auth/logout", {"refresh": str(expired)}).status_code, 400)
+
 
 class MeTests(APITestCase):
     def test_requires_login(self):
+        self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+    def test_rejects_invalid_and_expired_access_tokens(self):
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer not-a-real-token")
+        self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+        expired = AccessToken.for_user(make_user())
+        expired.set_exp(lifetime=timedelta(seconds=-1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired}")
         self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
 
     def test_profile_lists_own_submissions(self):
@@ -162,6 +187,34 @@ class MeTests(APITestCase):
         self.assertEqual(user.display_name, "Bev")
         self.assertEqual(user.reputation, 0)
         self.assertEqual(user.role, "user")
+
+    def test_change_email_sends_verification_and_unverifies_account(self):
+        user = make_user()
+        self.client.force_authenticate(user)
+
+        res = self.client.patch("/api/v1/users/me", {"email": "New.Address@example.com"})
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["email"], "new.address@example.com")
+        self.assertFalse(res.data["is_email_verified"])
+        user.refresh_from_db()
+        self.assertEqual(user.email, "new.address@example.com")
+        self.assertFalse(user.is_email_verified)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["new.address@example.com"])
+
+    def test_change_email_rejects_case_insensitive_duplicate(self):
+        user = make_user()
+        other = make_user()
+        self.client.force_authenticate(user)
+
+        res = self.client.patch("/api/v1/users/me", {"email": other.email.upper()})
+
+        self.assertEqual(res.status_code, 409)
+        user.refresh_from_db()
+        self.assertNotEqual(user.email.casefold(), other.email.casefold())
+        self.assertTrue(user.is_email_verified)
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_reputation_threshold_unlocks_review(self):
         from django.conf import settings

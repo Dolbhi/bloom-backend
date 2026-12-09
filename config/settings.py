@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "plants",
     "submissions",
     "moderation",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -143,7 +144,7 @@ DATABASES = {
 
 # Supabase exposes every table in "public" through its own Data API. The app doesn't use that API,
 # so after each migrate core/db.py turns on Row Level Security (no policies = API sees nothing).
-# Django connects as the table owner, which RLS doesn't restrict.
+# Django's table-owner connection bypasses RLS; non-owner API roles see no rows.
 DATABASE_ENABLE_RLS = os.environ.get("DATABASE_ENABLE_RLS", "True") == "True"
 
 # Only needed when running outside Docker and GeoDjango can't find GDAL/GEOS on its own
@@ -261,6 +262,7 @@ SPECTACULAR_SETTINGS = {
         "PlantStatusEnum": "core.choices.PlantStatus",
         "SubmissionStatusEnum": "core.choices.SubmissionStatus",
         "SubmissionReportStatusEnum": "submissions.models.SubmissionReport.Status",
+        "NotificationKindEnum": "notifications.models.Notification.Kind",
     },
 }
 
@@ -289,6 +291,18 @@ BLOOM = {
     "REPORT_HIDE_THRESHOLD": env_int("REPORT_HIDE_THRESHOLD", 3),
     "PREDICTION_RADIUS_KM": env_int("PREDICTION_RADIUS_KM", 50),
     "BLOOMING_SOON_DAYS": env_int("BLOOMING_SOON_DAYS", 30),
+    # Thermal-time bloom prediction (GDD + Utah chill units). Weather comes from Open-Meteo.
+    "WEATHER_ENABLED": env_bool("BLOOM_WEATHER_ENABLED", True),
+    "WEATHER_TIMEOUT_SECONDS": env_int("BLOOM_WEATHER_TIMEOUT_SECONDS", 10),
+    "WEATHER_CACHE_SECONDS": env_int("BLOOM_WEATHER_CACHE_SECONDS", 6 * 60 * 60),
+    "CLIMATOLOGY_CACHE_SECONDS": env_int("BLOOM_CLIMATOLOGY_CACHE_SECONDS", 30 * 24 * 60 * 60),
+    "CLIMATOLOGY_YEARS": env_int("BLOOM_CLIMATOLOGY_YEARS", 5),
+    "FORECAST_DAYS": env_int("BLOOM_FORECAST_DAYS", 16),
+    "ARCHIVE_LAG_DAYS": env_int("BLOOM_ARCHIVE_LAG_DAYS", 5),
+    # Predictions further away than this use the historical-sighting fallback instead.
+    "MAX_PREDICTION_DAYS": env_int("BLOOM_MAX_PREDICTION_DAYS", 120),
+    "PREDICTION_CACHE_SECONDS": env_int("BLOOM_PREDICTION_CACHE_SECONDS", 6 * 60 * 60),
+    "DEFAULT_BLOOM_DURATION_DAYS": env_int("BLOOM_DEFAULT_DURATION_DAYS", 14),
     "MAP_PIN_LIMIT": env_int("MAP_PIN_LIMIT", 500),
     "DUPLICATE_RADIUS_M": env_int("DUPLICATE_RADIUS_M", 100),
     # A new photo is grouped into an existing sighting when its plant name matches and both
@@ -297,6 +311,11 @@ BLOOM = {
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
 }
+
+# --- Notifications ----------------------------------------------------------
+# Notifications are deliberately short-lived. `manage.py purge_notifications`
+# removes expired and dismissed rows so the table does not grow forever.
+NOTIFICATION_TTL_DAYS = env_int("NOTIFICATION_TTL_DAYS", 7)
 
 # --- Photo storage ----------------------------------------------------------
 # PHOTO_STORAGE=local -> files saved under MEDIA_ROOT and served by Django (local dev only;

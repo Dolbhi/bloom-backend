@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.4.2
+**Contract version:** 0.7.1
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -42,7 +42,12 @@ review_decision:    approve | request_changes | reject | remove
 user_role:          user | moderator | admin
 season:             spring | summer | autumn | winter
 hemisphere:         northern | southern
+growth_habit:       tree | shrub | herb | grass | climber | fern | palm
+photo_source:       inaturalist
+photo_license:      cc0 | cc-by | cc-by-sa | cc-by-nd | cc-by-nc | cc-by-nc-sa | cc-by-nc-nd
 ```
+
+`grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4).
 
 Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
 
@@ -274,10 +279,10 @@ Response `200`:
 ### 3.10 `PATCH /users/me/` — Owner: BE
 Auth: bearer.
 
-Request: `{ "display_name": "Jane D." }`
+Request: `{ "display_name": "Jane D.", "email": "jane.d@example.com" }` (send only the fields being changed).
 Response `200`: updated user object (same shape as 3.9).
 
-Changing `notification_preferences` is currently unimplemented; do not send that field.
+Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Changing `notification_preferences` is currently unimplemented; do not send that field.
 
 ### 3.11 `POST /users/me/password/` — Owner: BE
 **Unimplemented.** No backend route is available.
@@ -328,10 +333,10 @@ There is no `/media/{media_id}/complete/` route or `ready` status. Photo process
 
 ### 4.2 Plant name search
 
-#### `GET /plants/search/?q=<text>` — Owner: BE
-Auth: none. Used for autocomplete on the submission form. Min `q` length 2. Returns at most 10.
+#### `GET /plants/search/?q=<text>&tracked=<bool>` — Owner: BE
+Auth: optional. Used for autocomplete on the submission form. Min `q` length 2. Returns at most 10.
 
-Response `200`: an array of `{ "id", "common_name", "scientific_name", "status" }`. Returns at most 10 matches. Approved plants and the caller's own pending plants can be returned. No `match` classification is provided, and approved plants are not filtered by whether they have approved submissions.
+Response `200`: an array of `{ "id", "common_name", "scientific_name", "status", "is_tracked" }`. Returns at most 10 matches. Approved plants and the caller's own pending plants can be returned. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers. The optional `tracked` filter behaves like 7.1: `true` returns only the caller's tracked plants (requires authentication, otherwise `401`), `false` excludes them. No `match` classification is provided, and approved plants are not filtered by whether they have approved submissions.
 
 ### 4.3 Create submission
 
@@ -400,19 +405,21 @@ Returned by get and patch. Public reads include exact coordinates. A separate su
       "created_at": "2026-11-30T04:15:00Z"
     }
   ],
+  "contributor_count": 2,
   "lat": -37.8136,
   "lng": 144.9631,
   "bloom_start": "2026-08-01",
   "bloom_end": "2026-09-30",
   "description": "Bright yellow ball-shaped flowers on a small tree.",
   "contributor": { "id": "...", "display_name": "Jane" },
+  "photo_credit": null,
   "latest_review": null,
   "created_at": "2026-11-30T04:15:00Z",
   "updated_at": "2026-11-30T04:15:00Z"
 }
 ```
 
-`photos` lists every photo attached to the sighting, oldest first. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
+`photos` lists every photo attached to the sighting, oldest first. `contributor_count` is the number of distinct users who have uploaded a photo to the sighting, including the original submitter. `photo_url` and `thumbnail_url` continue to point at the first (primary) photo. `photo_credit` is `null` for photos users uploaded and an object for imported photos (see 5.4). `latest_review` is `null` for anonymous/public viewers; the submitter and moderators may see the latest decision and comment. A submission becomes `hidden` when its open-report count reaches `REPORT_HIDE_THRESHOLD`; hidden submissions return `404` to the public and remain visible to their owner and moderators. There is no `status_note`, `review_summary`, or moderation-pending state in this API.
 
 ### 4.5 Own submissions
 
@@ -447,15 +454,35 @@ Response `200`:
   "common_name": "Golden Wattle",
   "scientific_name": "Acacia pycnantha",
   "description": "Plant description.",
+  "family": "Fabaceae",
+  "growth_habit": "tree",
+  "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
+  "is_tracked": false,
   "hero_photo_url": "https://.../photos/user-id/photo.jpg?size=normal",
+  "hero_photo_credit": null,
   "prediction": {
-    "start": "08-01",
-    "end": "09-30",
+    "method": "thermal_time",
+    "start": "03-12",
+    "end": "03-20",
     "based_on": 5,
-    "bloom_status": "blooming_now",
-    "summary": "Usually blooms Aug 1 to Sep 30 (5 sightings)"
+    "bloom_status": "blooming_soon",
+    "starts_in_days": 9,
+    "summary": "Thermal-time model predicts blooming early Mar to late Mar (GDD 250 at base 10°C, 5 sightings)",
+    "confidence": 0.76,
+    "confidence_label": "high",
+    "gdd_base_temp_c": 10.0,
+    "gdd_threshold": 250.0,
+    "gdd_accumulated": 180.0,
+    "bloom_duration_days": 9,
+    "chill_units_required": 500.0,
+    "chill_units_accumulated": 512.0,
+    "dormancy_break": "2026-08-15",
+    "forecast_until": "2026-03-28",
+    "historical_reference": { "year": 2025, "first_bloom": "2025-03-14" }
   },
+  "submission_count": 5,
+  "contributor_count": 4,
   "locations": [{ "submission_id": "...", "lat": -37.8136, "lng": 144.9631 }],
   "submissions": {
     "next": null,
@@ -464,8 +491,11 @@ Response `200`:
   }
 }
 ```
+`submission_count` is the number of approved sightings for the plant. `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `bloom_start`, `bloom_end`, `contributor`, `photo_credit`, and `created_at`.
 
-`locations` contains exact coordinates for approved sightings and is limited to the newest 500. `submissions.results` contains gallery entries with `id`, `plant`, `photo_url`, `thumbnail_url`, `photos`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`. The embedded `prediction` uses the circular mean of approved sighting windows; its optional `starts_in_days` is present when applicable. Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. `hero_photo_credit` is the `photo_credit` (5.4) of the hero photo, or `null`. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
+
+The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of approved sighting windows. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -491,9 +521,11 @@ Response (cursor-paginated):
           "created_at": "2026-02-10T00:00:00Z"
         }
       ],
+      "contributor_count": 1,
       "bloom_start": "2026-08-01",
       "bloom_end": "2026-09-30",
       "contributor": { "id": "...", "display_name": "Jane" },
+      "photo_credit": null,
       "created_at": "2026-02-10T00:00:00Z"
     }
   ]
@@ -503,13 +535,43 @@ Response (cursor-paginated):
 ### 5.3 Confirmations (post-launch, roadmap)
 `POST /plants/{id}/confirmations/` — Owner: BE. Auth: verified user. Request: `{ "observed_at": "2026-11-28", "latitude": -37.8, "longitude": 144.9 }`. Response `201`. Rate limit: 1 per plant per user per day.
 
+### 5.4 Imported data and credits
+
+Plants and sightings are partly filled from external sources by backend management commands (no API route). Imported sightings look like any other approved submission; their `contributor` is the import account (`display_name` `"iNaturalist"`).
+
+An imported photo carries a `photo_credit`:
+
+```json
+{
+  "attribution": "(c) Jane Doe, some rights reserved (CC BY)",
+  "license": "cc-by",
+  "source": "inaturalist",
+  "source_url": "https://www.inaturalist.org/observations/123456"
+}
+```
+
+`source_url` may be `null`. **FE must show `attribution` wherever an imported photo is shown full size** (plant hero photo, submission detail), and should link to `source_url`; the licences require it. Thumbnails in lists may omit it.
+
+The app's About/Credits screen must also credit the data sources:
+- iNaturalist (sightings and photos), https://www.inaturalist.org
+- Atlas of Living Australia (plant names), https://www.ala.org.au
+- AusTraits (plant type and flowering months, CC-BY 4.0): Falster, Gallagher et al. (2021) *AusTraits, a curated plant trait database for the Australian flora*, Scientific Data 8: 254. https://doi.org/10.5281/zenodo.24543275
+
 ---
 
 ## 6. Temporal Representation (Category 5)
 
 ### 6.1 Bloom prediction
 
-There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction based on the circular mean of approved submission start and end dates. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius. The response includes `start`, `end`, `based_on`, `bloom_status`, and `summary`; it may include `starts_in_days`.
+There is no standalone bloom-prediction route. Plant detail (5.1) embeds a prediction. Optional `lat`/`lng` restrict the evidence to sightings within the configured prediction radius and provide the weather location when present.
+
+- **Thermal-time model.** When a plant has `gdd_base_temp_c` and `gdd_threshold`, the backend accumulates growing degree days since dormancy break using daily min/max temperatures from Open-Meteo. If the plant also has `chill_units_required`, the Utah chill-units model is used first to find when dormancy breaks. Forecast temperatures cover the near future; beyond that the model blends in historical climatology. The first day the GDD threshold is reached becomes `start`, and `end` is `start` plus the species bloom duration. `method` is `thermal_time` or `chill_gdd`.
+- **Historical fallback.** Plants without thermal parameters, or plants whose thermal prediction would fall beyond the climate horizon (or whose weather is unavailable), use the circular mean of approved sighting windows. `method` is `historical`; `fallback_reason` explains a fallback, and the summary uses the most recent year's first sighting when available.
+- **Confidence.** `confidence` is a number from `0` to `1`; `confidence_label` is `low`, `medium`, or `high`.
+
+The response always includes `method`, `start`, `end`, `based_on`, `bloom_status`, `summary`, `confidence`, and `confidence_label`. `starts_in_days` is present when the window is upcoming. `historical_reference` (`year`, `first_bloom`) is included when sightings exist. Thermal fields are optional and present only when applicable.
+
+Species parameters (`gdd_base_temp_c`, `gdd_threshold`, `bloom_duration_days`, `chill_units_required`) are stored on the plant and currently managed through Django admin; they are not accepted by the plant-edit API.
 
 ### 6.2 Seasonal calendar
 
@@ -545,15 +607,68 @@ Response `200`:
 ### 6.5 Caching
 There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
 
-### 6.6 Notification preferences and push
+### 6.6 Push devices and notifications
+
+Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
-**Unimplemented.** No device registration or push-token storage is available.
+Auth: bearer. Registers or refreshes the caller's Expo push token.
+
+Request:
+```json
+{ "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]", "platform": "ios" }
+```
+
+`platform` is `ios` or `android`. Tokens are unique: registering the same token again updates its owner and platform instead of creating a duplicate.
+
+Response `201` when created, `200` when updated:
+```json
+{
+  "id": "...",
+  "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+  "platform": "ios",
+  "created_at": "2026-12-06T04:15:00Z",
+  "updated_at": "2026-12-06T04:15:00Z"
+}
+```
 
 #### `DELETE /devices/{device_id}/` — Owner: BE
-**Unimplemented.** No device endpoint is available.
+Auth: bearer. Deletes one of the caller's devices. Response `204`. Returns `404` for another user's device.
 
-Notification preference reads and updates are unimplemented. Notifications and push delivery are also unimplemented.
+#### `GET /notifications/?unread=<bool>&cursor=&limit=` — Owner: BE
+Auth: bearer. Returns the caller's active notifications, newest first, cursor-paginated. Notifications that are expired or dismissed are excluded. `unread` is optional; `true` returns only unread items, `false` only read ones.
+
+Response `200`:
+```json
+{
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "...",
+      "kind": "bloom_alert",
+      "title": "Golden Wattle is blooming near you",
+      "body": "Sightings are starting within 5 km of your saved location.",
+      "data": { "plant_id": "..." },
+      "created_at": "2026-12-06T04:15:00Z",
+      "expires_at": "2026-12-13T04:15:00Z",
+      "read_at": null,
+      "dismissed_at": null,
+      "is_read": false
+    }
+  ]
+}
+```
+
+`kind` is `bloom_alert`, `hay_fever_alert`, or `system`.
+
+#### `POST /notifications/{id}/read/` — Owner: BE
+Auth: bearer. Marks a notification read. Idempotent. Returns the notification object; `read_at` is set the first time.
+
+#### `POST /notifications/{id}/dismiss/` — Owner: BE
+Auth: bearer. Marks a notification dismissed. Idempotent. Returns the notification object; dismissed notifications no longer appear in the list.
+
+Both action endpoints return `404` for another user's notification. Notifications expire after `NOTIFICATION_TTL_DAYS` (default 7). `python manage.py purge_notifications` deletes expired and dismissed rows, optionally with `--dry-run`.
 
 ---
 
@@ -561,8 +676,8 @@ Notification preference reads and updates are unimplemented. Notifications and p
 
 ### 7.1 Plant list
 
-#### `GET /plants/` — Owner: BE
-Auth: optional. Returns approved plants only. Cursor pagination uses the `cursor` and `limit` parameters.
+#### `GET /plants/?tracked=<bool>` — Owner: BE
+Auth: optional. Returns approved plants only. Cursor pagination uses the `cursor` and `limit` parameters. The optional `tracked` filter restricts the list to (`true`) or excludes (`false`) the caller's tracked plants; `true` requires authentication and returns `401` for anonymous callers.
 
 Response `200`:
 ```json
@@ -574,13 +689,19 @@ Response `200`:
       "id": "...",
       "common_name": "Golden Wattle",
       "scientific_name": "Acacia pycnantha",
-      "description": "Plant description."
+      "description": "Plant description.",
+      "family": "Fabaceae",
+      "growth_habit": "tree",
+      "flowering_months": ["07", "08", "09", "10", "11"],
+      "is_tracked": false
     }
   ]
 }
 ```
 
-Plant filters (`q`, bloom, distance/radius, allergen, and pending status) are unimplemented. Allergen level are not returned.
+`family`, `growth_habit` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
+
+Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented. Allergen level is not returned.
 
 ### 7.2 Map pins
 
@@ -615,6 +736,28 @@ Response `200`:
 
 ### 7.3 Filter presets (optional, Category 7)
 Filters are persisted on-device by FE (last used). No server endpoint is required for v1.
+
+### 7.4 Tracked plants
+
+Users can save plants to a personal "Tracked" list. Tracking is a personal preference, so it needs a bearer token but not a verified email address. Plants that are not visible to the caller return `404`.
+
+#### `GET /plants/tracked/?cursor=&limit=` — Owner: BE
+Auth: bearer. Returns the caller's tracked plants, newest first, cursor-paginated. Results use the same shape as 7.1, with `is_tracked` always `true`.
+
+#### `POST /plants/{id}/track/` — Owner: BE
+Auth: bearer. Adds the plant to the caller's tracked list. Idempotent: returns `201` when newly tracked and `200` when it was already tracked.
+
+Response `201` / `200`:
+```json
+{
+  "plant_id": "...",
+  "is_tracked": true,
+  "tracked_at": "2026-12-08T04:15:00Z"
+}
+```
+
+#### `DELETE /plants/{id}/track/` — Owner: BE
+Auth: bearer. Removes the plant from the caller's tracked list. Idempotent; returns `204` even when the plant was not tracked.
 
 ---
 
@@ -689,7 +832,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notification storage, delivery, list/read endpoints, and push support are unimplemented.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
 
 ### 8.9 Moderation audit log
 
@@ -767,6 +910,8 @@ MAP_CLUSTER_ZOOM:           unimplemented
 MAP_MAX_POINTS:             500 sightings
 PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
+NOTIFICATION_TTL_DAYS:      7
+NOTIFICATION_TITLE_MAX:     120
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -791,3 +936,10 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.4.0 | 2026-12-04 | Weighted submission reports, `hidden` submission status, and manual moderator restore/remove decisions. |
 | 0.4.1 | 2026-12-04 | Submission reports count equally toward hiding; reporter reputation remains a queue-priority signal. |
 | 0.4.2 | 2026-12-04 | Add the moderation audit log table and read-only `GET /moderation/logs/` endpoint. |
+| 0.5.0 | 2026-12-06 | Add push-device registration and short-lived notification list/read/dismiss endpoints. |
+| 0.6.0 | 2026-12-07 | Document optional GDD/Utah-chill thermal-time bloom predictions, lazy caching, and historical fallback. |
+| 0.6.1 | 2026-12-07 | Add plant `submission_count`/`contributor_count` and per-sighting `contributor_count` to plant detail, submission detail, and gallery entries. |
+| 0.6.2 | 2026-12-07 | Additive: plant `family`, `growth_habit`, `flowering_months` (5.1, 7.1); `photo_credit` on submissions and gallery entries, `hero_photo_credit` on plant detail; new 5.4 on imported data and required credits. |
+| 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
+| 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
+| 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |

@@ -47,6 +47,7 @@ api_v1 = [
     path("submissions", SubmissionCreateView.as_view(), name="submissions-create"),
     path("submissions/", include("submissions.urls")),
     path("moderation/", include("moderation.urls")),
+    path("", include("notifications.urls")),
 ]
 
 urlpatterns = [
@@ -54,7 +55,9 @@ urlpatterns = [
     path("health/", health),
     path("health/db/", db_check),
     path("api/v1/", include(api_v1)),
-    path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
+    # No trailing slash, like every /api/v1/ route: ApiTrailingSlashMiddleware strips it, so
+    # "api/v1/schema/" here made /api/v1/schema/ redirect to itself forever (and broke Swagger).
+    path("api/v1/schema", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
     re_path(r"^media/(?P<path>.*)$", local_media),
 ]

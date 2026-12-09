@@ -48,6 +48,11 @@ class UploadTests(TempMediaMixin, APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10}).status_code, 401)
 
+    def test_presign_rejects_unverified_user(self):
+        self.client.force_authenticate(make_user(is_email_verified=False))
+        res = self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10})
+        self.assertEqual(res.status_code, 403)
+
 
 class CreateSubmissionTests(TempMediaMixin, APITestCase):
     def setUp(self):
@@ -390,6 +395,38 @@ class VisibilityTests(APITestCase):
         res = self.client.get(f"/api/v1/submissions/{s.id}")
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.data["latest_review"])
+
+    def test_detail_reports_number_of_photo_contributors(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=s, user=make_user(), photo_key="second.jpg", position=1)
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 2)
+
+    def test_detail_counts_duplicate_photo_users_once(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="first.jpg", position=0)
+        SubmissionPhoto.objects.create(submission=s, user=owner, photo_key="second.jpg", position=1)
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 1)
+
+    def test_detail_counts_legacy_submission_owner_as_contributor(self):
+        owner = make_user()
+        s = make_submission(user=owner, status="approved")
+        self.assertFalse(s.photos.exists())
+
+        res = self.client.get(f"/api/v1/submissions/{s.id}")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["contributor_count"], 1)
 
 
 class ResubmitTests(TempMediaMixin, APITestCase):

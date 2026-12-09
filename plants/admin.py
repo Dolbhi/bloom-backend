@@ -4,16 +4,32 @@ from rest_framework.exceptions import APIException
 from core.choices import Decision
 from moderation.services import decide_plant_edit
 
-from .models import Plant, PlantEdit
+from .models import Plant, PlantEdit, TrackedPlant
 
 
 @admin.register(Plant)
 class PlantAdmin(admin.ModelAdmin):
-    list_display = ("id", "common_name", "scientific_name", "status", "created_by", "created_at")
-    list_filter = ("status",)
-    search_fields = ("common_name", "scientific_name")
+    list_display = ("id", "common_name", "scientific_name", "family", "growth_habit", "status", "created_by",
+                    "created_at")
+    list_filter = ("status", "growth_habit")
+    search_fields = ("common_name", "scientific_name", "family")
     raw_id_fields = ("created_by", "hero_submission")
     readonly_fields = ("created_at", "updated_at")
+    fieldsets = (
+        (None, {"fields": ("common_name", "scientific_name", "description", "status")}),
+        ("Photos and ownership", {"fields": ("hero_submission", "created_by")}),
+        (
+            "Bloom prediction parameters",
+            {
+                "fields": ("gdd_base_temp_c", "gdd_threshold", "bloom_duration_days", "chill_units_required"),
+                "description": (
+                    "Optional thermal-time model data. Leave blank to use the historical "
+                    "sighting-based prediction. chill_units_required uses the Utah model."
+                ),
+            },
+        ),
+        ("Metadata", {"fields": ("created_at", "updated_at")}),
+    )
 
 
 def _decide(modeladmin, request, queryset, decision):
@@ -42,3 +58,11 @@ class PlantEditAdmin(admin.ModelAdmin):
     raw_id_fields = ("plant", "user")
     readonly_fields = ("status", "created_at", "updated_at")
     actions = [approve, reject]
+
+
+@admin.register(TrackedPlant)
+class TrackedPlantAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "plant", "created_at")
+    list_select_related = ("user", "plant")
+    raw_id_fields = ("user", "plant")
+    readonly_fields = ("created_at",)
