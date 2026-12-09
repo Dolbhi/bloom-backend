@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.8.0
+**Contract version:** 0.9.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -45,13 +45,14 @@ hemisphere:         northern | southern
 growth_habit:       tree | shrub | herb | grass | climber | fern | palm
 bloom_status:       blooming_now | blooming_soon | not_blooming
 data_source:        community | external
+allergen_level:     none | low | moderate | high
 photo_source:       inaturalist
 photo_license:      cc0 | cc-by | cc-by-sa | cc-by-nd | cc-by-nc | cc-by-nc-sa | cc-by-nc-nd
 ```
 
 `grass` covers grasses, sedges and rushes. `photo_source` and `photo_license` appear only inside `photo_credit` (5.4). `data_source` says where a specimen's current bloom comes from (7.5).
 
-Generic content flags, allergen levels, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1.
+Generic content flags, `trusted`/`reviewer` roles, and grid-rounded public locations are not implemented. Do not rely on them in v1. `allergen_level` is implemented and curated in Django admin; it drives hay-fever alerts.
 
 ---
 
@@ -276,7 +277,7 @@ Response `200`:
 }
 ```
 
-`submissions` is the current user's cursor-paginated submission list. Notification preferences are not stored or exposed.
+`submissions` is the current user's cursor-paginated submission list. Notification and alert preferences are not part of this payload; they are managed through `GET/PATCH/PUT /alerts/preferences/` (6.6).
 
 ### 3.10 `PATCH /users/me/` — Owner: BE
 Auth: bearer.
@@ -284,7 +285,7 @@ Auth: bearer.
 Request: `{ "display_name": "Jane D.", "email": "jane.d@example.com" }` (send only the fields being changed).
 Response `200`: updated user object (same shape as 3.9).
 
-Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Changing `notification_preferences` is currently unimplemented; do not send that field.
+Changing `email` may require the account to verify the new address again; clients should refresh `GET /users/me/` after a successful update. Notification preferences are managed separately through `GET/PATCH/PUT /alerts/preferences/` (6.6); do not send that field here.
 
 ### 3.11 `POST /users/me/password/` — Owner: BE
 **Unimplemented.** No backend route is available.
@@ -472,6 +473,7 @@ Response `200`:
   "description": "Plant description.",
   "family": "Fabaceae",
   "growth_habit": "tree",
+  "allergen_level": "low",
   "flowering_months": ["07", "08", "09", "10", "11"],
   "status": "approved",
   "is_tracked": false,
@@ -509,9 +511,9 @@ Response `200`:
 ```
 `submission_count` is the number of approved user submissions for the plant (imported sightings are not counted). `contributor_count` is the number of distinct users who have contributed an approved photo to the plant. `locations` contains exact coordinates for approved submissions and is limited to the newest 500; use the map (7.2) for specimens. `submissions.results` contains gallery entries with `id`, `plant`, `specimen_id`, `photo_url`, `thumbnail_url`, `photos`, `contributor_count`, `observed_at`, `bloom_start`, `bloom_end`, `contributor`, and `created_at`.
 
-`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. These three come from imported reference data (5.4), are not user-editable, and are separate from `prediction`, which is based on sightings and weather. The hero photo is a community photo when one exists; otherwise the newest imported photo, and then `hero_photo_credit` is its `photo_credit` (5.4). `hero_photo_credit` is `null` for community photos. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
+`family` is a string (`""` when unknown). `growth_habit` is a `growth_habit` enum value or `null`. `allergen_level` is an `allergen_level` enum value, curated in Django admin; it defaults to `none` for plants that have not been reviewed and drives hay-fever alerts (6.4). `flowering_months` lists the months the species usually flowers, as zero-padded strings in calendar order; it is `[]` when unknown. `family`, `growth_habit`, `allergen_level` and `flowering_months` come from imported reference data (5.4) or Django admin as applicable, are not user-editable, and are separate from `prediction`, which is based on sightings and weather. The hero photo is a community photo when one exists; otherwise the newest imported photo, and then `hero_photo_credit` is its `photo_credit` (5.4). `hero_photo_credit` is `null` for community photos. `is_tracked` is `true` when the caller has saved the plant to their tracked list and is always `false` for anonymous callers (see 7.4).
 
-The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of the bloom windows of approved submissions and imported sightings. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Allergen levels, confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
+The embedded `prediction` is computed lazily the first time a plant's detail is requested and then cached. Plants with species thermal-time data use the growing-degree-day (GDD) model, optionally preceded by the Utah chill-units model to determine dormancy break; daily temperatures come from Open-Meteo and are blended with historical climatology past the forecast horizon. Plants without that data (or where the thermal model cannot run) fall back to the circular mean of the bloom windows of approved submissions and imported sightings. `method` is `thermal_time`, `chill_gdd`, or `historical`. The optional GDD/chill fields are present only when that model was used; `starts_in_days` is present when applicable. `fallback_reason` is present when a parameterised plant fell back to historical data (for example `weather_unavailable` or `beyond_climate_horizon`). Confirmation counts, aggregated windows, centroid rounding, and viewer-contribution status are unimplemented.
 
 Errors: `404` if the plant is missing or not visible to the caller.
 
@@ -618,15 +620,19 @@ Response `200`:
 
 ### 6.4 Pollen and hay fever warnings
 
-#### `GET /pollen/warnings/` — Owner: BE
-**Unimplemented.** No provider integration, caching, or warnings endpoint is available.
+There is no external pollen provider or `GET /pollen/warnings/` route. Hay-fever risk is derived from the same bloom prediction as the calendar (6.1) combined with the plant's curated `allergen_level` (5.1). The alert engine notifies a user when a nearby plant is `blooming_now` or `blooming_soon`:
+
+- **Bloom alert** (`bloom_alert`): any nearby approved plant whose prediction is blooming now or soon. Optional `bloom_alerts_enabled` preference turns these off.
+- **Hay-fever alert** (`hay_fever_alert`): only plants whose `allergen_level` is `moderate` or `high`. Optional `hay_fever_alerts_enabled` preference turns these off.
+
+"Nearby" means an approved sighting within the user's saved `radius_km`. Alerts are created by `python manage.py send_alerts` (optionally `--user <uuid>` or `--dry-run`); the command can be run from cron/a Render job. The same plant and kind are not alerted again within `BLOOM_ALERT_COOLDOWN_DAYS` (default 7). Each alert appears in `GET /notifications/`; push-token registration exists, but actual push delivery is still a separate step.
 
 ### 6.5 Caching
-There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint.
+There are no pollen or standalone prediction endpoints to cache. The frontend should avoid unnecessary repeated requests to the plant-detail endpoint. The alert command reuses the cached bloom prediction.
 
 ### 6.6 Push devices and notifications
 
-Notification preferences are not stored. Users receive short-lived notifications attached to their account; push delivery is not implemented yet, but Expo push tokens can be registered now.
+Users receive short-lived notifications attached to their account; alert preferences and location are stored per user (6.6). Push delivery is not implemented yet, but Expo push tokens can be registered now.
 
 #### `POST /devices/` — Owner: BE
 Auth: bearer. Registers or refreshes the caller's Expo push token.
@@ -687,6 +693,23 @@ Auth: bearer. Marks a notification dismissed. Idempotent. Returns the notificati
 
 Both action endpoints return `404` for another user's notification. Notifications expire after `NOTIFICATION_TTL_DAYS` (default 7). `python manage.py purge_notifications` deletes expired and dismissed rows, optionally with `--dry-run`.
 
+#### `GET/PATCH/PUT /alerts/preferences/` — Owner: BE
+Auth: bearer (a verified email is not required). Stores the caller's alert location and toggles.
+
+`GET` returns the current preferences, creating the defaults (`radius_km` 50, both alert kinds enabled) the first time. Response `200`:
+```json
+{
+  "lat": -37.8136,
+  "lng": 144.9631,
+  "radius_km": 50,
+  "bloom_alerts_enabled": true,
+  "hay_fever_alerts_enabled": true,
+  "updated_at": "2026-12-08T04:15:00Z"
+}
+```
+
+`PATCH` updates any subset; `PUT` replaces the supplied fields. `lat` and `lng` use the same names and ranges as the other read endpoints; send both, or send both as `null` to pause location-based alerts. `radius_km` must be between 1 and 500. Saving a location opts the user into the alert engine (6.4).
+
 ---
 
 ## 7. Spatial and Filtering (Categories 6 and 7)
@@ -709,6 +732,7 @@ Response `200`:
       "description": "Plant description.",
       "family": "Fabaceae",
       "growth_habit": "tree",
+      "allergen_level": "low",
       "flowering_months": ["07", "08", "09", "10", "11"],
       "is_tracked": false
     }
@@ -716,9 +740,9 @@ Response `200`:
 }
 ```
 
-`family`, `growth_habit` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
+`family`, `growth_habit`, `allergen_level` and `flowering_months` are described in 5.1. `is_tracked` is described in 7.4.
 
-Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented. Allergen level is not returned.
+Plant filters `q`, bloom, distance/radius, allergen, and pending status are unimplemented.
 
 ### 7.2 Map pins
 
@@ -910,7 +934,7 @@ Metric-based moderation access defaults to reputation at least 100, at least 20 
 
 ### 8.8 Notifications
 
-Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery, notification preferences, and automatic bloom/hay-fever alert generation are not implemented yet.
+Notifications are stored per user and read through `GET /notifications/`; users can mark them read or dismiss them (see 6.6). A moderator decision on a submission creates a `system` notification for its contributor, with the plant name and decision in the title/body and `submission_id`, `plant_id`, and `decision` in `data`. Notifications expire after `NOTIFICATION_TTL_DAYS` and are removed by `python manage.py purge_notifications`. Push-token registration exists, but actual push delivery is still a separate step. Bloom and hay-fever alerts are generated by `python manage.py send_alerts` from each user's saved alert location and preferences (6.4, 6.6).
 
 ### 8.9 Moderation audit log
 
@@ -992,6 +1016,9 @@ PAGE_SIZE_DEFAULT:          20
 PAGE_SIZE_MAX:              50
 NOTIFICATION_TTL_DAYS:      7
 NOTIFICATION_TITLE_MAX:     120
+ALERT_RADIUS_KM_DEFAULT:    50
+ALERT_RADIUS_KM_MAX:        500
+BLOOM_ALERT_COOLDOWN_DAYS:  7
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -1000,8 +1027,7 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 
 ## 11. Open Questions
 
-1. **Pollen data source:** before implementing 6.4, name the provider and confirm its licence allows display and caching.
-2. **Plant `allergen_level`:** before implementing this field, decide who curates it and which reference list to use.
+None currently. Hay-fever alerts use the plant's curated `allergen_level` rather than an external pollen provider; a provider can be added later without changing the notification shapes.
 
 ---
 
@@ -1024,3 +1050,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
 | 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |
 | 0.8.0 | 2026-12-08 | **Breaking.** Specimens (physical plants): every submission is its own record, linked to a specimen within `SPECIMEN_RADIUS_M` (20 m) instead of being merged into an earlier submission (4.3). New optional `specimen_id` and `observed_at` on create; `lat`/`lng` optional with `specimen_id`; `specimen_id` and `observed_at` on submission responses. Map pins are now one per specimen with a new shape (7.2); new `GET /specimens/{id}/` (7.5). Imported sightings move out of submissions into external sightings (5.4): `photo_credit` is removed from submission and gallery shapes, submission counts exclude imports, the plant hero falls back to an imported photo. `PLANT_MATCH_DEGREES` replaced by `SPECIMEN_RADIUS_M`. |
+| 0.9.0 | 2026-12-08 | Add location/preference-based bloom and hay-fever alerts: `GET/PATCH/PUT /alerts/preferences/`, `plant.allergen_level`, and `python manage.py send_alerts` (6.4, 6.6, 8.8). |

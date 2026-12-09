@@ -37,6 +37,26 @@ class GrowthHabit(models.TextChoices):
     PALM = "palm"
 
 
+class AllergenLevel(models.TextChoices):
+    """How likely a species is to trigger hay fever, curated in Django admin.
+
+    This drives the hay-fever alert engine (notifications). ``none`` means the
+    species is not a known allergen; unknown/blank values simply never alert.
+    """
+
+    NONE = "none"
+    LOW = "low"
+    MODERATE = "moderate"
+    HIGH = "high"
+
+
+class SubmissionSource(models.TextChoices):
+    """Where a sighting came from. Users' own uploads are "user"; the rest are imported."""
+
+    USER = "user"
+    INATURALIST = "inaturalist"
+
+
 class ExternalSource(models.TextChoices):
     """Open data sources that external sightings (specimens.ExternalSighting) are imported from."""
 

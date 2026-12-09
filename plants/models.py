@@ -8,7 +8,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from core.choices import GrowthHabit, ModerationStatus, PlantStatus, SubmissionStatus
+from core.choices import AllergenLevel, GrowthHabit, ModerationStatus, PlantStatus, SubmissionStatus
 
 # Fields a plant edit (F12) is allowed to change
 EDITABLE_PLANT_FIELDS = ("common_name", "scientific_name", "description")
@@ -24,6 +24,9 @@ class Plant(models.Model):
     # Filled by the import commands (import_plants, import_austraits); users can't edit these
     family = models.CharField(max_length=80, blank=True, default="")
     growth_habit = models.CharField(max_length=10, choices=GrowthHabit.choices, null=True, blank=True)
+    # Curated hay-fever risk (Django admin). Used to decide which nearby plants trigger a
+    # hay-fever alert; existing imported plants default to "none" until reviewed.
+    allergen_level = models.CharField(max_length=10, choices=AllergenLevel.choices, default=AllergenLevel.NONE)
     # Months the species usually flowers, 1-12, in calendar order. Australian sources already use local months.
     flowering_months = ArrayField(models.PositiveSmallIntegerField(), default=list, blank=True)
     # External IDs, so re-running an import updates the same row instead of adding a duplicate
@@ -58,6 +61,10 @@ class Plant(models.Model):
             models.CheckConstraint(
                 condition=Q(growth_habit__isnull=True) | Q(growth_habit__in=GrowthHabit.values),
                 name="plant_growth_habit_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(allergen_level__in=AllergenLevel.values),
+                name="plant_allergen_level_valid",
             ),
             models.CheckConstraint(
                 condition=Q(flowering_months__contained_by=list(range(1, 13))),

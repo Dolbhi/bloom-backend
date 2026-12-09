@@ -37,6 +37,18 @@ PLANTS = [
     ("Waratah", "Telopea speciosissima", "Large red flower heads. Floral emblem of New South Wales.", (9, 20), (11, 10), (190, 20, 40)),
 ]
 
+# Curated hay-fever risk for the demo plants (the real rows are edited in Django admin).
+ALLERGEN_LEVELS = {
+    "Golden Wattle": "moderate",
+    "Jacaranda": "low",
+    "Common Heath": "none",
+    "Red Flowering Gum": "low",
+    "Silver Banksia": "low",
+    "Crimson Bottlebrush": "low",
+    "Japanese Cherry": "low",
+    "Waratah": "none",
+}
+
 
 def placeholder_png(rgb, size=64):
     """A plain coloured square PNG, made without any image library."""
@@ -106,7 +118,12 @@ class Command(BaseCommand):
             for common, sci, desc, start_md, end_md, rgb in PLANTS:
                 plant, _ = Plant.objects.get_or_create(
                     scientific_name=sci,
-                    defaults={"common_name": common, "description": desc, "status": PlantStatus.APPROVED},
+                    defaults={
+                        "common_name": common,
+                        "description": desc,
+                        "status": PlantStatus.APPROVED,
+                        "allergen_level": ALLERGEN_LEVELS.get(common, "none"),
+                    },
                 )
                 for i in range(3):
                     n += 1
