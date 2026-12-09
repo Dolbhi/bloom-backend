@@ -50,13 +50,6 @@ class AllergenLevel(models.TextChoices):
     HIGH = "high"
 
 
-class SubmissionSource(models.TextChoices):
-    """Where a sighting came from. Users' own uploads are "user"; the rest are imported."""
-
-    USER = "user"
-    INATURALIST = "inaturalist"
-
-
 class ExternalSource(models.TextChoices):
     """Open data sources that external sightings (specimens.ExternalSighting) are imported from."""
 
