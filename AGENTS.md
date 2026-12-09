@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.7.1
+**Contract version:** 0.7.2
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -838,7 +838,7 @@ Notifications are stored per user and read through `GET /notifications/`; users 
 
 Every moderation action is appended to an immutable database table. Logged actions include submission takedowns, plant-edit decisions, report dismissals, and reviewer-access changes. Each entry records the actor, action, target type and ID, the affected user, optional linked submission/plant-edit/report/review, a comment, action-specific details, and when it happened.
 
-Actions: `submission_removed`, `plant_edit_approved`, `plant_edit_changes_requested`, `plant_edit_rejected`, `report_dismissed`, `reviewer_disabled`, `reviewer_enabled`.
+Actions: `submission_removed`, `submission_restored`, `plant_edit_approved`, `plant_edit_changes_requested`, `plant_edit_rejected`, `report_dismissed`, `reviewer_disabled`, `reviewer_enabled`.
 
 Target types: `submission`, `plant_edit`, `submission_report`, `user`, `review`.
 
@@ -943,3 +943,4 @@ Frontend must import these from `shared/constants.ts`, generated from this secti
 | 0.6.3 | 2026-12-07 | Allow `email` to be updated through `PATCH /users/me/` so the profile settings screen can change the account address. |
 | 0.7.0 | 2026-12-08 | Add personal tracked plants: `POST`/`DELETE /plants/{id}/track/`, `GET /plants/tracked/`, the `tracked` filter on the plant list and search, and `is_tracked` on plant responses (7.4). |
 | 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |
+| 0.7.2 | 2026-12-09 | Additive: restoring a hidden submission is logged as `submission_restored` instead of `submission_removed` (8.9). |

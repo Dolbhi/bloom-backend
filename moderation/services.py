@@ -190,7 +190,11 @@ def decide_submission(submission_id, reviewer, decision, comment=""):
         reputation_changes = [c for c in changes if c]
         log_moderation_action(
             actor=reviewer,
-            action=ModerationLog.Action.SUBMISSION_REMOVED,
+            action=(
+                ModerationLog.Action.SUBMISSION_RESTORED
+                if decision == Decision.APPROVE
+                else ModerationLog.Action.SUBMISSION_REMOVED
+            ),
             target_type=ModerationLog.TargetType.SUBMISSION,
             target_id=submission.id,
             target_user_id=submission.user_id,

@@ -343,12 +343,21 @@ class SubmissionWriteSerializer(serializers.Serializer):
                 primary.photo_key = instance.photo_key
                 primary.save(update_fields=["photo_key"])
         self._publish_plant_for_submission(instance.plant, instance)
-        add_reputation(
-            user.id,
-            settings.BLOOM["REP_SUBMISSION_APPROVED"],
-            ReputationEvent.Reason.SUBMISSION_APPROVED,
+        # Award the approval reputation at most once per submission. A submission can be
+        # edited and republished after changes are requested; re-awarding on every save
+        # would let the contributor inflate their score by repeatedly resubmitting.
+        already_awarded = ReputationEvent.objects.filter(
+            user=instance.user,
             submission=instance,
-        )
+            reason=ReputationEvent.Reason.SUBMISSION_APPROVED,
+        ).exists()
+        if not already_awarded:
+            add_reputation(
+                user.id,
+                settings.BLOOM["REP_SUBMISSION_APPROVED"],
+                ReputationEvent.Reason.SUBMISSION_APPROVED,
+                submission=instance,
+            )
         return instance
 
 

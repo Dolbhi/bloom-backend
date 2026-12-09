@@ -48,6 +48,14 @@ class UploadTests(TempMediaMixin, APITestCase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10}).status_code, 401)
 
+    def test_presign_is_throttled(self):
+        responses = [
+            self.client.post("/api/v1/uploads/presign", {"content_type": "image/jpeg", "size_bytes": 1000})
+            for _ in range(31)
+        ]
+        self.assertTrue(all(response.status_code == 201 for response in responses[:30]))
+        self.assertEqual(responses[30].status_code, 429)
+
     def test_presign_rejects_unverified_user(self):
         self.client.force_authenticate(make_user(is_email_verified=False))
         res = self.client.post("/api/v1/uploads/presign", {"content_type": "image/png", "size_bytes": 10})
@@ -444,6 +452,23 @@ class ResubmitTests(TempMediaMixin, APITestCase):
         self.assertEqual(res.data["revision"], 2)
         self.owner.refresh_from_db()
         self.assertEqual(self.owner.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
+
+    def test_repeated_resubmits_award_reputation_once(self):
+        self.client.force_authenticate(self.owner)
+        self.client.patch(self.url, {"description": "First edit"})
+        self.sub.status = "changes_requested"
+        self.sub.save()
+        self.client.patch(self.url, {"description": "Second edit"})
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.reputation, settings.BLOOM["REP_SUBMISSION_APPROVED"])
+        self.assertEqual(
+            ReputationEvent.objects.filter(
+                user=self.owner,
+                submission=self.sub,
+                reason=ReputationEvent.Reason.SUBMISSION_APPROVED,
+            ).count(),
+            1,
+        )
 
     def test_only_while_changes_requested(self):
         self.sub.status = "approved"

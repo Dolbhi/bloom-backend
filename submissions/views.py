@@ -46,6 +46,8 @@ class PresignView(APIView):
     """Step 1 of submitting: get a short-lived URL, then PUT the photo bytes straight to it."""
 
     permission_classes = [IsVerified]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "uploads"
 
     @extend_schema(request=PresignRequestSerializer, responses=PresignResponseSerializer, tags=["submissions"])
     def post(self, request):

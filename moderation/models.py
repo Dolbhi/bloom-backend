@@ -96,6 +96,7 @@ class ReputationEvent(models.Model):
 
 class ModerationAction(models.TextChoices):
     SUBMISSION_REMOVED = "submission_removed"
+    SUBMISSION_RESTORED = "submission_restored"
     PLANT_EDIT_APPROVED = "plant_edit_approved"
     PLANT_EDIT_CHANGES_REQUESTED = "plant_edit_changes_requested"
     PLANT_EDIT_REJECTED = "plant_edit_rejected"

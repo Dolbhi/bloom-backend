@@ -45,6 +45,17 @@ class SubmissionAuditLogTests(APITestCase):
         self.assertEqual(log.details["new_status"], "removed")
         self.assertIsNotNone(log.created_at)
 
+    def test_restore_writes_restored_audit_log(self):
+        hidden = make_submission(user=self.author, status="hidden")
+        response = decide_submission(self.client, hidden, "approve", "Reports were mistaken.")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        log = ModerationLog.objects.get()
+        self.assertEqual(log.action, ModerationLog.Action.SUBMISSION_RESTORED)
+        self.assertEqual(log.review.decision, "approve")
+        self.assertEqual(log.details["previous_status"], "hidden")
+        self.assertEqual(log.details["new_status"], "approved")
+
     def test_failed_decision_writes_no_log(self):
         decide_submission(self.client, self.submission)
         self.client.force_authenticate(make_moderator())

@@ -301,6 +301,14 @@ class HiddenSubmissionModerationTests(APITestCase):
         self.assertEqual(self.submission.status, "hidden")
         self.client.force_authenticate(self.mod)
 
+    def test_queue_serves_thumbnail_urls(self):
+        response = self.client.get("/api/v1/moderation/queue", {"type": "report"})
+        self.assertEqual(response.status_code, 200)
+        item = next(
+            i for i in response.data["results"] if str(i["submission_id"]) == str(self.submission.id)
+        )
+        self.assertIn("size=thumbnail", item["thumbnail_url"])
+
     def test_queue_prioritises_higher_weight_reports(self):
         low_submission = make_submission()
         high_submission = make_submission()

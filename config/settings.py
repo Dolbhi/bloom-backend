@@ -222,6 +222,24 @@ if not DEBUG:
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 
+# --- Caching ----------------------------------------------------------------
+# DRF throttling and the bloom/weather prediction caches need a cache shared by every
+# worker. The default per-process LocMemCache multiplies the configured rate limits by
+# the worker count (see scripts/start.sh) and resets on every deploy. Set CACHE_URL (or
+# REDIS_URL) in production, e.g. redis://host:6379/0, to use Redis; without it we fall
+# back to LocMemCache for local development and tests.
+
+CACHE_URL = os.environ.get("CACHE_URL") or os.environ.get("REDIS_URL")
+if CACHE_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": CACHE_URL,
+        }
+    }
+else:
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
 # --- Django REST Framework --------------------------------------------------
 
 REST_FRAMEWORK = {
@@ -236,9 +254,18 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": os.environ.get("AUTH_THROTTLE_RATE", "20/min"),
         "submission_reports": os.environ.get("SUBMISSION_REPORT_THROTTLE_RATE", "20/hour"),
+        # Presigning mints upload URLs; without a limit a verified account can create
+        # unlimited orphaned objects. Tune per deployment.
+        "uploads": os.environ.get("UPLOAD_THROTTLE_RATE", "30/min"),
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
+
+# Number of trusted reverse proxies in front of the app. DRF uses this to select the client
+# address from X-Forwarded-For when keying anonymous throttling. Leaving it unset makes DRF
+# trust the whole (client-spoofable) header, so set it in production (e.g. NUM_PROXIES=1).
+if os.environ.get("NUM_PROXIES"):
+    NUM_PROXIES = env_int("NUM_PROXIES", 0)
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=env_int("JWT_ACCESS_MINUTES", 15)),
@@ -254,7 +281,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.4.2",
+    "VERSION": "0.7.2",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {

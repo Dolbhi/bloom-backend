@@ -75,7 +75,7 @@ class QueueView(APIView):
                     "type": "report",
                     "id": report.id,
                     "submission_id": report.submission_id,
-                    "thumbnail_url": photo_url(report.submission.photo_key, request),
+                    "thumbnail_url": photo_url(report.submission.photo_key, request, size="thumbnail"),
                     "plant_name": report.submission.plant.common_name,
                     "reason": report.reason,
                     "weight": report.weight,
