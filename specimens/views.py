@@ -67,10 +67,11 @@ class MapPinsView(APIView):
     def get(self, request):
         qp = request.query_params
         min_lng, min_lat, max_lng, max_lat = params.bbox(qp)
-        box = Polygon.from_bbox((min_lng, min_lat, max_lng, max_lat))
-        box.srid = 4326
-
-        qs = visible_specimens().filter(location__intersects=box)
+        qs = visible_specimens()
+        if (min_lng, min_lat, max_lng, max_lat) != (-180, -90, 180, 90):
+            box = Polygon.from_bbox((min_lng, min_lat, max_lng, max_lat))
+            box.srid = 4326
+            qs = qs.filter(location__intersects=box)
         plant_id = params.uuid_value(qp, "plant")
         if plant_id:
             qs = qs.filter(plant_id=plant_id)

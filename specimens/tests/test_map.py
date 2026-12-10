@@ -88,6 +88,16 @@ class MapPinsTests(APITestCase):
         self.assertEqual((pin["submission_count"], pin["external_count"]), (0, 1))
         self.assertIn("external/inaturalist/", pin["thumbnail_url"])
 
+    def test_full_world_bbox_skips_spatial_filter(self):
+        community = make_submission(plant=self.wattle, lat=-37.88, lng=145.06)
+        external = make_external_sighting(plant=self.jacaranda, lat=-33.86, lng=151.21)
+
+        res = self.client.get("/api/v1/map/pins", {"bbox": "-180,-90,180,90"})
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual({pin["id"] for pin in res.data["results"]},
+                         {str(community.specimen_id), str(external.specimen_id)})
+
     def test_community_data_wins_over_external_on_the_same_specimen(self):
         sighting = make_external_sighting(plant=self.wattle, start=self.today + timedelta(days=100),
                                           end=self.today + timedelta(days=110), observed_at=timezone.now())
