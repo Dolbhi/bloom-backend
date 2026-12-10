@@ -96,7 +96,7 @@ class MapPinsTests(APITestCase):
 
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual({pin["id"] for pin in res.data["results"]},
-                         {str(community.specimen_id), str(external.specimen_id)})
+                         {community.specimen_id, external.specimen_id})
 
     def test_community_data_wins_over_external_on_the_same_specimen(self):
         sighting = make_external_sighting(plant=self.wattle, start=self.today + timedelta(days=100),
