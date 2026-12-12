@@ -5,6 +5,8 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 
+from core.smtp import send as send_email
+
 from .tokens import email_verification_token, password_reset_token
 from .utils import encode_uid
 
@@ -27,7 +29,7 @@ def _send(subject_template, text_template, html_template, context, recipient):
         to=[recipient],
     )
     message.attach_alternative(html_body, "text/html")
-    message.send()
+    return send_email(message)
 
 
 def send_verification_email(user):

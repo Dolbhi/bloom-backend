@@ -41,6 +41,19 @@ def validate_photo_storage(storage, debug):
         raise ImproperlyConfigured("PHOTO_STORAGE must be 's3' when DJANGO_DEBUG is off.")
 
 
+def validate_email_config(backend, host, use_tls, use_ssl, debug):
+    from django.core.exceptions import ImproperlyConfigured
+
+    if use_tls and use_ssl:
+        raise ImproperlyConfigured("EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled.")
+    if backend != "django.core.mail.backends.smtp.EmailBackend":
+        return
+    if not host and not debug:
+        raise ImproperlyConfigured(
+            "EMAIL_HOST must be set when EMAIL_BACKEND is the SMTP backend in production."
+        )
+
+
 # --- Core -------------------------------------------------------------------
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]          # crash early if missing
@@ -181,7 +194,15 @@ EMAIL_PORT = env_int("EMAIL_PORT", 587)
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", False)
+# Hard timeout (seconds) for opening/talking to the SMTP server. Without this a
+# stalled server could block a request that is trying to send a verification or
+# password-reset email.
+EMAIL_TIMEOUT = env_int("SMTP_TIMEOUT", 10)
+# A mail outage should not fail signup/reset, so log and continue by default.
+SMTP_FAIL_SILENTLY = env_bool("SMTP_FAIL_SILENTLY", True)
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Bloom <no-reply@bloom.app>")
+validate_email_config(EMAIL_BACKEND, EMAIL_HOST, EMAIL_USE_TLS, EMAIL_USE_SSL, DEBUG)
 
 # Base URL used to build links inside transactional emails. The mobile app (or
 # a future web client) can be configured independently from the API host.
