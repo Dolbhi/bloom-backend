@@ -13,7 +13,6 @@ import zlib
 from datetime import date, timedelta
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
@@ -22,6 +21,7 @@ from core.params import point
 from core.storage import get_storage
 from plants.models import Plant
 from submissions.models import Submission, SubmissionPhoto
+from users.models import User
 
 MELBOURNE = (-37.8136, 144.9631)
 
@@ -85,7 +85,6 @@ class Command(BaseCommand):
         if settings.DATABASE_TARGET == "supabase" and not opts["force"]:
             raise CommandError("Refusing to seed demo data into Supabase (DATABASE_TARGET=supabase). Use --force if you really mean it.")
 
-        User = get_user_model()
         rng = random.Random(42)
         storage = get_storage()
         year = date.today().year

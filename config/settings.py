@@ -209,6 +209,7 @@ validate_email_config(EMAIL_BACKEND, EMAIL_HOST, EMAIL_USE_TLS, EMAIL_USE_SSL, D
 BLOOM_FRONTEND_URL = os.environ.get("BLOOM_FRONTEND_URL", "http://localhost:8081")
 EMAIL_VERIFICATION_PATH = os.environ.get("EMAIL_VERIFICATION_PATH", "/verify-email")
 PASSWORD_RESET_PATH = os.environ.get("PASSWORD_RESET_PATH", "/reset-password")
+BLOOM_APP_SCHEME = os.environ.get("BLOOM_APP_SCHEME", "mobile")
 
 # --- Locale -----------------------------------------------------------------
 

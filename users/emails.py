@@ -18,6 +18,12 @@ def _build_link(path, uid, token):
     return f"{base}{path}?{urlencode({'uid': uid, 'token': token})}"
 
 
+def _build_app_link(path, uid, token):
+    scheme = settings.BLOOM_APP_SCHEME.rstrip(":/")
+    route = path.lstrip("/")
+    return f"{scheme}://{route}?{urlencode({'uid': uid, 'token': token})}"
+
+
 def _send(subject_template, text_template, html_template, context, recipient):
     subject = render_to_string(subject_template, context).strip()
     text_body = render_to_string(text_template, context)
@@ -38,6 +44,7 @@ def send_verification_email(user):
     context = {
         "user": user,
         "verification_url": _build_link(settings.EMAIL_VERIFICATION_PATH, uid, token),
+        "verification_app_url": _build_app_link(settings.EMAIL_VERIFICATION_PATH, uid, token),
     }
     _send(
         "users/emails/email_verification_subject.txt",
@@ -54,6 +61,7 @@ def send_password_reset_email(user):
     context = {
         "user": user,
         "reset_url": _build_link(settings.PASSWORD_RESET_PATH, uid, token),
+        "reset_app_url": _build_app_link(settings.PASSWORD_RESET_PATH, uid, token),
     }
     _send(
         "users/emails/password_reset_subject.txt",
