@@ -5,6 +5,8 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 
+from core.smtp import send as send_email
+
 from .tokens import email_verification_token, password_reset_token
 from .utils import encode_uid
 
@@ -14,6 +16,12 @@ def _build_link(path, uid, token):
     if not path.startswith("/"):
         path = f"/{path}"
     return f"{base}{path}?{urlencode({'uid': uid, 'token': token})}"
+
+
+def _build_app_link(path, uid, token):
+    scheme = settings.BLOOM_APP_SCHEME.rstrip(":/")
+    route = path.lstrip("/")
+    return f"{scheme}://{route}?{urlencode({'uid': uid, 'token': token})}"
 
 
 def _send(subject_template, text_template, html_template, context, recipient):
@@ -27,7 +35,7 @@ def _send(subject_template, text_template, html_template, context, recipient):
         to=[recipient],
     )
     message.attach_alternative(html_body, "text/html")
-    message.send()
+    return send_email(message)
 
 
 def send_verification_email(user):
@@ -36,6 +44,7 @@ def send_verification_email(user):
     context = {
         "user": user,
         "verification_url": _build_link(settings.EMAIL_VERIFICATION_PATH, uid, token),
+        "verification_app_url": _build_app_link(settings.EMAIL_VERIFICATION_PATH, uid, token),
     }
     _send(
         "users/emails/email_verification_subject.txt",
@@ -52,6 +61,7 @@ def send_password_reset_email(user):
     context = {
         "user": user,
         "reset_url": _build_link(settings.PASSWORD_RESET_PATH, uid, token),
+        "reset_app_url": _build_app_link(settings.PASSWORD_RESET_PATH, uid, token),
     }
     _send(
         "users/emails/password_reset_subject.txt",

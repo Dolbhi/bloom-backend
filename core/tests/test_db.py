@@ -2,6 +2,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import TestCase, override_settings
 
@@ -60,3 +61,35 @@ class SeedDemoCommandTests(TestCase):
 
         self.assertEqual(len(storage.writes), 32)   # 8 plants x 3 sightings + 1 nearby second sighting each
         self.assertTrue(all(content_type == "image/png" for _, _, content_type in storage.writes))
+
+    @override_settings(DEBUG=True, DATABASE_TARGET="local")
+    def test_seed_demo_resets_and_verifies_demo_account_passwords_on_rerun(self):
+        class FakeStorage:
+            def write(self, key, data, content_type=None):
+                pass
+
+        out = StringIO()
+        with patch("core.management.commands.seed_demo.get_storage", return_value=FakeStorage()):
+            call_command("seed_demo", password="seed-password-one", stdout=out)
+
+        User = get_user_model()
+        moderator = User.objects.get(email="demo-moderator@bloom.local")
+        contributor = User.objects.get(email="demo-user@bloom.local")
+        self.assertTrue(moderator.check_password("seed-password-one"))
+        self.assertTrue(contributor.check_password("seed-password-one"))
+
+        moderator.set_password("reset-password")
+        moderator.save(update_fields=["password"])
+        moderator.is_email_verified = False
+        moderator.save(update_fields=["is_email_verified"])
+
+        with patch("core.management.commands.seed_demo.get_storage", return_value=FakeStorage()):
+            call_command("seed_demo", password="seed-password-two", stdout=out)
+
+        moderator.refresh_from_db()
+        contributor.refresh_from_db()
+        self.assertTrue(moderator.check_password("seed-password-two"))
+        self.assertFalse(moderator.check_password("reset-password"))
+        self.assertTrue(contributor.check_password("seed-password-two"))
+        self.assertTrue(moderator.is_email_verified)
+        self.assertTrue(contributor.is_email_verified)

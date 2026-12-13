@@ -154,6 +154,7 @@ class PasswordResetRequestTests(APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [user.email])
         self.assertIn("/reset-password", mail.outbox[0].body)
+        self.assertIn("mobile://reset-password", mail.outbox[0].body)
 
     def test_request_is_accepted(self):
         response = self.client.post(
@@ -250,6 +251,7 @@ class SignupVerificationEmailTests(APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["new@example.com"])
         self.assertIn("/verify-email", mail.outbox[0].body)
+        self.assertIn("mobile://verify-email", mail.outbox[0].body)
 
         # The link must still work after signup updates last_login.
         uid, token = extract_uid_token(mail.outbox[0])

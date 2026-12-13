@@ -19,7 +19,7 @@ class SignupLoginTests(APITestCase):
         if verified and res.status_code == 201:
             from users.models import User
 
-            User.objects.filter(email="bevan@example.com").update(is_email_verified=True)
+            User.objects.filter(email=email.strip().lower()).update(is_email_verified=True)
         return res
 
     def login(self, email="bevan@example.com", password=PASSWORD):
@@ -31,8 +31,8 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(res.data["user"]["email"], "bevan@example.com")
         self.assertEqual(res.data["user"]["reputation"], 0)
         self.assertFalse(res.data["user"]["can_moderate"])
-        self.assertIn("access", res.data)
-        self.assertIn("refresh", res.data)
+        self.assertNotIn("access", res.data)
+        self.assertNotIn("refresh", res.data)
 
     def test_email_is_case_insensitive(self):
         from users.models import User
@@ -100,7 +100,10 @@ class SignupLoginTests(APITestCase):
             "email": "slash@example.com", "password": PASSWORD}).status_code, 201)
 
     def test_refresh_rotates_and_blacklists_old_token(self):
-        tokens = self.signup().data
+        tokens = self.signup(verified=True).data
+        # Signing up and logging in are separate operations when verification is required.
+        login = self.login()
+        tokens = login.data
         res = self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]})
         self.assertEqual(res.status_code, 200, res.data)
         self.assertIn("access", res.data)
@@ -117,14 +120,25 @@ class SignupLoginTests(APITestCase):
         self.assertEqual(
             self.client.post("/api/v1/auth/refresh", {"refresh": "not-a-token"}).status_code, 401)
 
+    def test_unverified_user_cannot_refresh_a_session(self):
+        from users.models import User
+
+        self.signup()
+        user = User.objects.get(email="bevan@example.com")
+        refresh = str(RefreshToken.for_user(user))
+        res = self.client.post("/api/v1/auth/refresh", {"refresh": refresh})
+        self.assertEqual(res.status_code, 403)
+
     def test_logout_requires_auth(self):
-        tokens = self.signup().data
+        tokens = self.signup(verified=True).data
+        tokens = self.login().data
         self.client.credentials()
         self.assertEqual(
             self.client.post("/api/v1/auth/logout", {"refresh": tokens["refresh"]}).status_code, 401)
 
     def test_logout_blacklists_refresh(self):
-        tokens = self.signup().data
+        tokens = self.signup(verified=True).data
+        tokens = self.login().data
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
         self.assertEqual(
             self.client.post("/api/v1/auth/logout", {"refresh": tokens["refresh"]}).status_code, 204)
@@ -132,8 +146,10 @@ class SignupLoginTests(APITestCase):
             self.client.post("/api/v1/auth/refresh", {"refresh": tokens["refresh"]}).status_code, 401)
 
     def test_logout_rejects_another_users_refresh(self):
-        mine = self.signup().data
-        theirs = self.signup("other@example.com").data
+        mine = self.signup(verified=True).data
+        mine = self.login().data
+        theirs = self.signup("other@example.com", verified=True).data
+        theirs = self.login("other@example.com").data
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {mine['access']}")
         res = self.client.post("/api/v1/auth/logout", {"refresh": theirs["refresh"]})
         self.assertEqual(res.status_code, 400)
@@ -142,7 +158,8 @@ class SignupLoginTests(APITestCase):
             self.client.post("/api/v1/auth/refresh", {"refresh": theirs["refresh"]}).status_code, 200)
 
     def test_logout_rejects_malformed_and_expired_refresh(self):
-        tokens = self.signup().data
+        tokens = self.signup(verified=True).data
+        tokens = self.login().data
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
 
         self.assertEqual(

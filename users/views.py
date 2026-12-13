@@ -56,6 +56,14 @@ class SignupView(APIView):
         # last_login, so changing it afterwards would invalidate the emailed link.
         update_last_login(None, user)
         send_verification_email(user)
+        if settings.BLOOM["REQUIRE_EMAIL_VERIFICATION"] and not user.is_email_verified:
+            return Response(
+                {
+                    "message": "Account created. Please verify your email before signing in.",
+                    "user": UserSerializer(user).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
         return Response(auth_payload(user), status=status.HTTP_201_CREATED)
 
 
