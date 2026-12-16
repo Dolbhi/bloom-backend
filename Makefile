@@ -5,7 +5,7 @@ RUN = $(DC) run --rm api
 # Same, but connected to Supabase (needs SUPABASE_DATABASE_URL in .env). For one-off admin tasks only.
 SUPA = $(DC) run --rm -e DATABASE_TARGET=supabase api
 
-.PHONY: help up down build logs migrate migrations test seed shell dbshell superuser reset checkdb supabase-check supabase-superuser
+.PHONY: help up down build logs migrate migrations test seed shell dbshell superuser reset checkdb supabase-check supabase-superuser demo-alert supabase-demo-alert
 
 help:          ## List commands
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'
@@ -50,8 +50,14 @@ reset:         ## Wipe the local database and uploaded photos
 checkdb:       ## Check the local database (extensions, migrations, RLS)
 	$(RUN) python manage.py check_db
 
+demo-alert:    ## Send a demo notification: make demo-alert EMAIL=you@example.com TYPE=bloom|hay_fever|moderation|all
+	$(RUN) python manage.py send_demo_alert $(EMAIL) --type $(or $(TYPE),bloom)
+
 supabase-check: ## Check the Supabase database (read-only)
 	$(SUPA) python manage.py check_db
 
 supabase-superuser: ## Create an admin login on Supabase (production)
 	$(SUPA) python manage.py createsuperuser
+
+supabase-demo-alert: ## Same as demo-alert, on the live (Supabase) database
+	$(SUPA) python manage.py send_demo_alert $(EMAIL) --type $(or $(TYPE),bloom)

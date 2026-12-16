@@ -91,34 +91,34 @@ def _bloom_phrase(prediction):
     return f"is expected to bloom in {days} day{'s' if days != 1 else ''}"
 
 
-def _bloom_alert(plant, preference, prediction, today, dry_run):
+def bloom_alert_content(plant, radius_km, prediction):
+    """Title, body and data of a bloom alert. Shared with the demo alerts (demo.py)."""
     phrase = _bloom_phrase(prediction)
     if prediction["bloom_status"] == bloom.BLOOMING_NOW:
         title = f"{plant.common_name} is blooming near you"
     else:
         title = f"{plant.common_name} is blooming soon"
-    body = f"{phrase.capitalize()} within {preference.radius_km} km of your saved location."
+    body = f"{phrase.capitalize()} within {radius_km} km of your saved location."
     data = {
         "plant_id": str(plant.id),
         "common_name": plant.common_name,
         "bloom_status": prediction["bloom_status"],
         "start": prediction["start"],
         "end": prediction["end"],
-        "radius_km": preference.radius_km,
+        "radius_km": radius_km,
     }
     if "starts_in_days" in prediction:
         data["starts_in_days"] = prediction["starts_in_days"]
-    return _dispatch(
-        preference.user, plant, Notification.Kind.BLOOM_ALERT, title, body, data, today, dry_run
-    )
+    return title, body, data
 
 
-def _hay_fever_alert(plant, preference, prediction, today, dry_run):
+def hay_fever_alert_content(plant, radius_km, prediction):
+    """Title, body and data of a hay-fever alert. Shared with the demo alerts (demo.py)."""
     phrase = _bloom_phrase(prediction)
     title = f"Hay fever risk: {plant.common_name}"
     body = (
         f"{plant.common_name} is a {plant.allergen_level} allergen and {phrase} "
-        f"within {preference.radius_km} km. Pollen may aggravate hay fever."
+        f"within {radius_km} km. Pollen may aggravate hay fever."
     )
     data = {
         "plant_id": str(plant.id),
@@ -127,10 +127,22 @@ def _hay_fever_alert(plant, preference, prediction, today, dry_run):
         "bloom_status": prediction["bloom_status"],
         "start": prediction["start"],
         "end": prediction["end"],
-        "radius_km": preference.radius_km,
+        "radius_km": radius_km,
     }
     if "starts_in_days" in prediction:
         data["starts_in_days"] = prediction["starts_in_days"]
+    return title, body, data
+
+
+def _bloom_alert(plant, preference, prediction, today, dry_run):
+    title, body, data = bloom_alert_content(plant, preference.radius_km, prediction)
+    return _dispatch(
+        preference.user, plant, Notification.Kind.BLOOM_ALERT, title, body, data, today, dry_run
+    )
+
+
+def _hay_fever_alert(plant, preference, prediction, today, dry_run):
+    title, body, data = hay_fever_alert_content(plant, preference.radius_km, prediction)
     return _dispatch(
         preference.user, plant, Notification.Kind.HAY_FEVER_ALERT, title, body, data, today, dry_run
     )
