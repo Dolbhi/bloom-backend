@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 staticfiles/
 media/
+exports/
 node_modules/
 supabase/.temp/
 supabase/.branches/

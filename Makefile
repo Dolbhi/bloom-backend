@@ -34,6 +34,13 @@ test:          ## Run the test suite
 seed:          ## Load demo plants, users and sightings
 	$(RUN) python manage.py seed_demo
 
+.PHONY: feedback-export supabase-feedback-export
+feedback-export: ## Save feedback to exports/ as CSV: make feedback-export [EVENT=demo-2026-12]
+	$(RUN) python manage.py export_feedback $(if $(EVENT),--event $(EVENT)) --output exports/feedback-$(or $(EVENT),all).csv
+
+supabase-feedback-export: ## Same as feedback-export, from the live (Supabase) database
+	$(SUPA) python manage.py export_feedback $(if $(EVENT),--event $(EVENT)) --output exports/feedback-$(or $(EVENT),all)-live.csv
+
 shell:         ## Django shell
 	$(RUN) python manage.py shell
 

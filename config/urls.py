@@ -49,6 +49,7 @@ api_v1 = [
     path("submissions/", include("submissions.urls")),
     path("moderation/", include("moderation.urls")),
     path("", include("notifications.urls")),
+    path("", include("feedback.urls")),
 ]
 
 urlpatterns = [

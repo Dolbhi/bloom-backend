@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     "specimens",                   # physical plants on the map + imported (external) sightings
     "moderation",
     "notifications",
+    "feedback",                    # app feedback (anonymous only while FEEDBACK_ALLOW_ANONYMOUS is on)
 ]
 
 MIDDLEWARE = [
@@ -259,6 +260,10 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": os.environ.get("AUTH_THROTTLE_RATE", "20/min"),
         "submission_reports": os.environ.get("SUBMISSION_REPORT_THROTTLE_RATE", "20/hour"),
+        # Per user, or per device_id when not logged in (see feedback/throttling.py).
+        "feedback": os.environ.get("FEEDBACK_THROTTLE_RATE", "10/hour"),
+        # Per IP for everyone. High because a presentation audience shares the venue Wi-Fi IP.
+        "feedback_ip": os.environ.get("FEEDBACK_IP_THROTTLE_RATE", "300/hour"),
     },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
@@ -277,7 +282,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Bloom API",
     "DESCRIPTION": "Backend for the Bloom plant-sighting app. Auth: `Authorization: Bearer <access>`.",
-    "VERSION": "0.8.0",
+    "VERSION": "0.10.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -286,6 +291,12 @@ SPECTACULAR_SETTINGS = {
         "SubmissionStatusEnum": "core.choices.SubmissionStatus",
         "SubmissionReportStatusEnum": "submissions.models.SubmissionReport.Status",
         "NotificationKindEnum": "notifications.models.Notification.Kind",
+        # Feedback enums get their own names; "kind" and "platform" also exist in notifications.
+        "FeedbackKindEnum": "feedback.models.Feedback.Kind",
+        "FeedbackAreaEnum": "feedback.models.Feedback.Area",
+        "FeedbackPlatformEnum": "feedback.models.Feedback.Platform",
+        # Push devices: pinned so it stays "PlatformEnum" now that feedback also has a platform field.
+        "PlatformEnum": "notifications.models.Device.Platform",
     },
 }
 
@@ -334,6 +345,13 @@ BLOOM = {
     "SPECIMEN_RADIUS_M": env_float("SPECIMEN_RADIUS_M", 20),
     # Require a confirmed email address before login. Set to False to let unverified users in.
     "REQUIRE_EMAIL_VERIFICATION": env_bool("REQUIRE_EMAIL_VERIFICATION", True),
+    # App feedback (POST /feedback). FEEDBACK_ENABLED=False closes it.
+    "FEEDBACK_ENABLED": env_bool("FEEDBACK_ENABLED", True),
+    # LAUNCH FLAG: True lets people send feedback without logging in. For the presentation only;
+    # keep it False for a public launch so the endpoint cannot be spammed anonymously.
+    "FEEDBACK_ALLOW_ANONYMOUS": env_bool("FEEDBACK_ALLOW_ANONYMOUS", False),
+    # Stored on each new entry (e.g. "demo-2026-12") to tell presentation feedback apart.
+    "FEEDBACK_EVENT_TAG": os.environ.get("FEEDBACK_EVENT_TAG", "").strip()[:50],
     # Do not send another alert for the same plant/kind until this many days have passed.
     "ALERT_COOLDOWN_DAYS": env_int("BLOOM_ALERT_COOLDOWN_DAYS", 7),
 }

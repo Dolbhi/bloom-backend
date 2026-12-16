@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the HTTP API between the Expo (React Native) frontend and the Django REST backend. Frontend and backend agents, and any MCP tools they use, must follow it. If the code and this file disagree, treat it as a bug in whichever side moved, then fix it here first.
 
-**Contract version:** 0.9.0
+**Contract version:** 0.10.0
 **Base URL:** `https://<render-service>.onrender.com/api/v1`
 **Schema:** the backend serves an OpenAPI schema at `/api/v1/schema/` (drf-spectacular). Frontend types are generated from it. Backend CI validates the generated schema. This file describes intent; the OpenAPI schema describes exact types.
 
@@ -85,7 +85,7 @@ There are no distinct `trusted` or `reviewer` roles. Users eligible by metrics r
 
 ### 2.4 Permission matrix
 
-Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue, moderation actions, and the audit log. There is no assigned-reviewer workflow, suspension/appeal workflow, or generic flag workflow.
+Public plant, calendar, map, and profile reads are anonymous. Submission, upload, report, and plant-edit writes require a verified account. Owners can edit their own submissions only while they are `changes_requested`. Users with `can_moderate` can access the moderation queue, moderation actions, and the audit log. App feedback (`POST /feedback/`) needs any logged-in account, or no account at all while the server allows anonymous feedback for a presentation; its summary is staff only (8.10). There is no assigned-reviewer workflow, suspension/appeal workflow, or generic flag workflow.
 
 ### 2.5 Error shape
 
@@ -117,6 +117,7 @@ These are the current default settings; deployments may override them through en
 |---|---|
 | Auth endpoints | 20 per minute; anonymous requests are keyed by IP, authenticated requests by user |
 | `POST /submissions/{id}/reports/` | 20 per hour per verified user |
+| `POST /feedback/` | 10 per hour per user, or per `device_id` when not logged in (per IP if no `device_id`), plus 300 per hour per IP for everyone (8.10) |
 | Submission creation and other endpoints | No rate limit is currently configured |
 
 ---
@@ -976,6 +977,78 @@ Response `200`:
 }
 ```
 
+### 8.10 App feedback
+
+Lets people tell the team what they like or dislike, report bugs and suggest ideas. Built for audience feedback during the presentation, where most people use the app in Expo Go without an account.
+
+Server settings (environment variables):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `FEEDBACK_ENABLED` | `true` | `false` closes feedback: `POST /feedback/` returns `403 { "detail": "Feedback is closed." }` |
+| `FEEDBACK_ALLOW_ANONYMOUS` | `false` | `true` lets people send feedback without logging in. **Demo only: keep `false` for a public launch** |
+| `FEEDBACK_EVENT_TAG` | empty | Stored on every new entry (e.g. `demo-2026-12`) so presentation feedback can be filtered later |
+
+#### `POST /feedback/` — Owner: BE
+Auth: any logged-in user (email verification not required). While `FEEDBACK_ALLOW_ANONYMOUS` is on, no account is needed; a valid bearer token still links the entry to the user. An expired token returns `401` as on every endpoint, so refresh it or send the request without one. Rate limits are in 2.6.
+
+Request:
+```json
+{
+  "kind": "like",
+  "rating": 5,
+  "area": "map",
+  "message": "Love seeing what is blooming near me.",
+  "device_id": "3b2f6a8e-1c4d-4f7a-9e2b-5d8c0a1f6e34",
+  "platform": "ios",
+  "app_version": "1.0.0"
+}
+```
+
+| Field | Required | Rules |
+|---|---|---|
+| `kind` | yes | `like`, `dislike`, `bug`, `idea`, `other` |
+| `rating` | no | Whole number 1–5, or `null` |
+| `area` | no | Part of the app: `general` (default), `map`, `search`, `plant_details`, `submit`, `seasons`, `alerts`, `profile`, `account`, `review`, `other` |
+| `message` | no | Up to `FEEDBACK_MESSAGE_MAX` characters; surrounding spaces are trimmed |
+| `device_id` | no | UUID the app creates once and keeps on the device (not the push token). Used to rate-limit people who are not logged in |
+| `platform` | no | `ios`, `android`, `web` |
+| `app_version` | no | Up to 40 characters |
+
+Either a non-empty `message` or a `rating` is required; otherwise `400 { "message": ["Write a comment or give a rating."] }`.
+
+Response `201`:
+```json
+{ "id": "6f0c1b9e-2d3a-4b5c-8e7f-9a0b1c2d3e4f", "created_at": "2026-12-16T09:30:00Z" }
+```
+
+Feedback is never shown back through the public API. If the user later deletes their account, their feedback stays without the link to them.
+
+#### `GET /feedback/summary/?event=<tag>&limit=<n>` — Owner: BE
+Auth: staff (`is_staff`, the same people who can open Django admin). For showing results during or after the presentation.
+
+- `event`: entries with this tag. Defaults to the current `FEEDBACK_EVENT_TAG`, or every entry if that is empty; `all` always means every entry.
+- `limit`: how many of the newest entries to include in `latest`, 0–50, default 10.
+- Entries the team has marked as spam are left out.
+
+Response `200`:
+```json
+{
+  "event": "demo-2026-12",
+  "total": 42,
+  "rating_count": 30,
+  "average_rating": 4.3,
+  "by_kind": { "like": 20, "dislike": 5, "bug": 3, "idea": 10, "other": 4 },
+  "by_area": { "general": 12, "map": 15, "search": 2, "plant_details": 4, "submit": 5, "seasons": 3, "alerts": 1, "profile": 0, "account": 0, "review": 0, "other": 0 },
+  "latest": [
+    { "id": "...", "kind": "idea", "rating": 4, "area": "map", "message": "Filter by colour?", "created_at": "2026-12-16T09:31:00Z" }
+  ]
+}
+```
+`event` is `null` when every entry is counted. `average_rating` has two decimal places and is `null` when no entry has a rating. `by_kind` and `by_area` list every value, including zeros.
+
+**Reading and exporting (team only, no API).** Django admin → Feedback lists every entry with filters (kind, rating, area, event, status, date) and search. The team can set `status` (`new`, `reviewed`, `actioned`, `spam`) and a private `staff_note`, and download the selected entries as CSV. `python manage.py export_feedback [--format csv|json] [--event <tag>] [--since YYYY-MM-DD] [--include-spam] [--output <file>]` exports the same columns; it includes the user ID but never the email address.
+
 ---
 
 ## 9. Testing Contract (Category 9)
@@ -1019,6 +1092,9 @@ NOTIFICATION_TITLE_MAX:     120
 ALERT_RADIUS_KM_DEFAULT:    50
 ALERT_RADIUS_KM_MAX:        500
 BLOOM_ALERT_COOLDOWN_DAYS:  7
+FEEDBACK_MESSAGE_MAX:       2000
+FEEDBACK_RATING_MIN:        1
+FEEDBACK_RATING_MAX:        5
 ```
 
 Frontend must import these from `shared/constants.ts`, generated from this section. Do not hard-code them in screens.
@@ -1051,3 +1127,4 @@ None currently. Hay-fever alerts use the plant's curated `allergen_level` rather
 | 0.7.1 | 2026-12-08 | Additive: a moderator decision on a submission notifies its contributor (8.8). |
 | 0.8.0 | 2026-12-08 | **Breaking.** Specimens (physical plants): every submission is its own record, linked to a specimen within `SPECIMEN_RADIUS_M` (20 m) instead of being merged into an earlier submission (4.3). New optional `specimen_id` and `observed_at` on create; `lat`/`lng` optional with `specimen_id`; `specimen_id` and `observed_at` on submission responses. Map pins are now one per specimen with a new shape (7.2); new `GET /specimens/{id}/` (7.5). Imported sightings move out of submissions into external sightings (5.4): `photo_credit` is removed from submission and gallery shapes, submission counts exclude imports, the plant hero falls back to an imported photo. `PLANT_MATCH_DEGREES` replaced by `SPECIMEN_RADIUS_M`. |
 | 0.9.0 | 2026-12-08 | Add location/preference-based bloom and hay-fever alerts: `GET/PATCH/PUT /alerts/preferences/`, `plant.allergen_level`, and `python manage.py send_alerts` (6.4, 6.6, 8.8). |
+| 0.10.0 | 2026-12-16 | Add app feedback: `POST /feedback/` (anonymous only while `FEEDBACK_ALLOW_ANONYMOUS` is on, for presentations), staff-only `GET /feedback/summary/`, admin triage and `export_feedback` (2.4, 2.6, 8.10, 10). |
